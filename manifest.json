@@ -1,0 +1,9 @@
+{
+    "name": "${modName}",
+    "entry": "${modFile}",
+    "version": "${modVersion}",
+    "type": "native",
+    "platform": "${modPlatform}",
+    "description": "Record replays inside a Bedrock Dedicated Server with invisible virtual cameras",
+    "author": "Noyn"
+}

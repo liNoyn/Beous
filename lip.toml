@@ -1,0 +1,21 @@
+format = 4
+id = "github.com/liNoyn/Beous"
+version = "0.1.0"
+
+[info]
+name = "Beous"
+description = "Record replays inside a Bedrock Dedicated Server with invisible virtual cameras. No proxy or client mod needed."
+tags = ["utility"]
+
+[[variants.""]]
+side = "server"
+platform = "win-x64"
+preserve = ["mods/Beous/config.json", "mods/Beous/sessions.json", "mods/Beous/records/"]
+
+[variants."".deps]
+"github.com/LiteLDev/LeviLamina" = "26.60.*"
+
+[[variants."".assets]]
+type = "zip"
+urls = ["https://github.com/liNoyn/Beous/releases/download/v{{version}}/Beous-{{version}}.zip"]
+place = [{ src = "Beous/", dest = "mods/Beous/" }]

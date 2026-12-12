@@ -1,0 +1,11 @@
+.xmake/
+build/
+bin/
+vsxmake*/
+.vscode/
+.vs/
+
+__pycache__/
+*.pyc
+
+_work/

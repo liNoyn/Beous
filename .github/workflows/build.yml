@@ -21,6 +21,18 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - name: Check the tag matches xmake.lua and lip.toml
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $tag  = "$env:GITHUB_REF_NAME".Substring(1)
+          $xmake = [regex]::Match((Get-Content xmake.lua -Raw), 'modVersion\s*=\s*"([^"]+)"').Groups[1].Value
+          $lip   = [regex]::Match((Get-Content lip.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+          "tag $tag, xmake.lua $xmake, lip.toml $lip"
+          if ($xmake -ne $tag -or $lip -ne $tag) {
+            Write-Error "Version mismatch: tag $tag, xmake.lua modVersion $xmake, lip.toml version $lip"
+            exit 1
+          }
       - uses: xmake-io/github-action-setup-xmake@v1
       - uses: actions/cache@v6
         with:

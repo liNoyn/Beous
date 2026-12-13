@@ -147,8 +147,9 @@ private:
 };
 
 std::string randomHex(std::size_t n) {
-    static std::mt19937_64 rng{std::random_device{}()};
-    static constexpr char  h[] = "0123456789ABCDEF";
+    // One per thread: the constructor (server thread) and login() (network thread) both call this.
+    thread_local std::mt19937_64 rng{std::random_device{}()};
+    static constexpr char        h[] = "0123456789ABCDEF";
     std::string            s;
     for (std::size_t i = 0; i < n; ++i) s.push_back(h[rng() & 15]);
     return s;

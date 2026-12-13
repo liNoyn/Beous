@@ -89,12 +89,10 @@
 #include "mc/deps/core/string/HashedString.h"
 #include "mc/world/level/chunk/ChunkSource.h"
 #include "mc/world/level/chunk/ChunkSourceViewGenerateMode.h"
-#include "mc/world/level/chunk/ChunkViewSource.h"
 #include "mc/world/level/BlockPos.h"
 #include "mc/world/level/chunk/LevelChunk.h"
 #include "mc/world/level/chunk/SubChunk.h"
 #include "mc/world/level/dimension/Dimension.h"
-#include "mc/server/ServerPlayer.h"
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandPermissionLevel.h"
@@ -179,6 +177,15 @@ std::string lower(std::string s) {
     return s;
 }
 
+// At most `maxBytes` bytes of UTF-8 text, never cut inside a character: a cut one is not valid UTF-8 and
+// nlohmann::json throws when it is dumped (the title goes into the recording and sessions.json).
+std::string utf8Prefix(std::string const& s, std::size_t maxBytes) {
+    if (s.size() <= maxBytes) return s;
+    std::size_t end = maxBytes;
+    while (end > 0 && (static_cast<unsigned char>(s[end]) & 0xC0) == 0x80) --end; // s[end]: first byte left out
+    return s.substr(0, end);
+}
+
 std::string stamp(char const* format) {
     auto    now = std::time(nullptr);
     std::tm tm{};
@@ -213,13 +220,14 @@ public:
     void packet(Clock::time_point at, std::string_view data) { push(1, at, data); }
     void event(Clock::time_point at, nlohmann::json const& e) { push(2, at, e.dump()); }
 
-    // Writes END (with "stop" when reason is not empty) after everything queued, and closes the file.
+    // Writes END after everything queued and closes the file. With a reason (only "disk-low"), what is still queued
+    // is dropped and END says why the file ended ("limit"); the file is still a complete prefix of the stream.
     void finish(std::string const& reason) {
         {
             std::lock_guard lock(mMutex);
             if (mClosing) return;
             mClosing = true;
-            if (mStop.empty()) mStop = reason;
+            if (mLimit.empty() && mStop.empty()) mLimit = reason;
         }
         mCv.notify_all();
         if (mThread.joinable()) mThread.join();
@@ -227,10 +235,10 @@ public:
 
     [[nodiscard]] std::string const&           player() const { return mPlayer; }
     std::string                                connectionId; // the BREC connection marker this file started with
-    // Stopped by a limit (size, queue, write error): the session starts a new part.
+    // Ended by a limit (size, queue) or a write error: the session starts a new part.
     [[nodiscard]] bool stopped() {
         std::lock_guard lock(mMutex);
-        return !mStop.empty() || mEnded;
+        return !mStop.empty() || !mLimit.empty() || mEnded;
     }
     [[nodiscard]] std::filesystem::path const& path() const { return mPath; }
     [[nodiscard]] std::uint64_t                written() const { return mWritten.load(); }
@@ -252,8 +260,9 @@ private:
         std::lock_guard lock(mMutex);
         if (mClosing) return;
         auto maxQueue = gMaxQueueBytes.load();
-        if (!mStop.empty() || (maxQueue && mQueued + data.size() + 9 > maxQueue)) {
-            if (mStop.empty()) mStop = "queue-full"; // the recording ends here (END carries the reason)
+        if (!mStop.empty() || !mLimit.empty() || (maxQueue && mQueued + data.size() + 9 > maxQueue)) {
+            // The file ends here: nothing after this packet is written, so it stays a complete prefix of the stream.
+            if (mStop.empty() && mLimit.empty()) mLimit = "queue-full";
             mCv.notify_all();
             return;
         }
@@ -285,8 +294,13 @@ private:
             lastFlush = Clock::now();
         };
         for (;;) {
-            mCv.wait_for(lock, std::chrono::seconds(1), [this] { return !mQueue.empty() || mClosing || !mStop.empty(); });
-            if (!mStop.empty() && !mEnded) break; // stopped by a limit: END now, drop the rest
+            mCv.wait_for(lock, std::chrono::seconds(1), [this] {
+                return !mQueue.empty() || mClosing || !mStop.empty() || !mLimit.empty();
+            });
+            // Ended by a limit (or finish() with a reason) or a write error: END now, drop the rest. Dropping the
+            // tail keeps the file a complete prefix, so it is not counted as lost ("dropped" means records announced
+            // missing by GAP records, which Beous never writes).
+            if ((!mStop.empty() || !mLimit.empty()) && !mEnded) break;
             if (mQueue.empty()) {
                 if (mClosing) break;
                 if (dirty) flush(); // idle: hand over what was written
@@ -303,13 +317,16 @@ private:
             bool failed = !mOut;
             lock.lock();
             ++mOffered; // only PACKET and EVENT are queued
+            // A failed write may leave half a record: the file is broken ("stop"). A limit only ends it ("limit"):
+            // converters reject an END with "stop", and a file cut at a record boundary converts.
             if (failed) mStop = "write-failed";
-            else if (limit() && mWritten.load() > limit()) mStop = "size-limit";
+            else if (mLimit.empty() && limit() && mWritten.load() > limit()) mLimit = "size-limit";
         }
         mQueue.clear();
         mQueued = 0;
-        nlohmann::json end{{"offered", mOffered}, {"dropped", mDropped}};
+        nlohmann::json end{{"offered", mOffered}, {"dropped", 0}};
         if (!mStop.empty()) end["stop"] = mStop;
+        else if (!mLimit.empty()) end["limit"] = mLimit;
         auto        body = end.dump();
         std::string rec;
         rec.push_back(4);
@@ -335,10 +352,10 @@ private:
     std::deque<std::string>    mQueue;
     std::size_t                mQueued       = 0;
     std::uint64_t              mOffered      = 0;
-    std::uint64_t              mDropped      = 0; // nothing is skipped silently: a limit ends the recording instead
     std::uint32_t              mLastMs       = 0;
     std::atomic<std::uint64_t> mWritten{0};
-    std::string                mStop;
+    std::string                mStop;  // the file is broken (write error)
+    std::string                mLimit; // the file ended early but whole (queue-full, size-limit, disk-low)
     bool                       mClosing = false;
     bool                       mEnded   = false;
 };
@@ -515,7 +532,7 @@ private:
     int                                                     mInFlight = 0;
 };
 
-// ------------------------------------------------------------------ terrain written from the world (wide area)
+// ------------------------------------------------------------------ terrain written from the world (carried-over parts)
 
 // A chunk as BDS sends it to a client: LevelChunk (request mode: biomes only) and one SubChunk answer with every
 // section up to the highest one that is not all air. Byte for byte what BDS sends (checked 2026-11-14 against
@@ -620,28 +637,6 @@ struct Pending {
     std::size_t                                           bytes = 0;
 };
 
-// /beous wide: chunks around a point, written from the world into the recording only (not sent to the client), so
-// the recorded area is a square of any size instead of the server's round view distance.
-// The area is loaded 8×8 chunks at a time through a chunk view (the way BDS loads chunks around a player), so a
-// large area never holds more than one tile in memory.
-struct WideTile {
-    int                              x0, z0, x1, z1; // chunk bounds, inclusive
-    std::vector<std::pair<int, int>> chunks;         // in the area and not already sent by BDS
-};
-
-struct WideJob {
-    int                              dimId = 0, cx = 0, cz = 0, radius = 0;
-    std::deque<WideTile>             tiles; // nearest first
-    std::shared_ptr<ChunkViewSource> view;  // the tile being loaded
-    // The last tiles' views stay open a little longer: a chunk on the border between two tiles only gets decorated
-    // while both sides are loaded; closing the previous view first left every other border chunk half generated.
-    std::deque<std::shared_ptr<ChunkViewSource>> previous;
-    std::vector<std::pair<int, int>> pending;
-    Clock::time_point                tileStarted;
-    std::uint64_t                    written = 0, skipped = 0;
-    Clock::time_point                started;
-};
-
 struct Reader8 {
     std::string_view d;
     std::size_t      i  = 0;
@@ -687,8 +682,6 @@ struct AreaBounds {
     }
     [[nodiscard]] bool containsBlock(int dim, int x, int z) const { return containsChunk(dim, x >> 4, z >> 4); }
 };
-
-constexpr int kMaxAreaChunks = 128;
 
 struct Group {
     std::string                                                               name;
@@ -738,15 +731,11 @@ struct Conn {
     std::unordered_set<std::uint64_t> bdsShown; // runtime ids of players BDS itself added for this connection
     struct Tracked {
         std::int64_t uid;
-        Vec3         pos;
-        Vec2         rot;
-        bool         ground;
     };
     std::unordered_map<std::uint64_t, Tracked> ours; // actors this recording added itself (live area)
     std::unordered_set<std::uint64_t> areaActors;    // actors in the area now (refreshed by syncActors)
     std::unordered_set<std::uint64_t> unshowable;    // actors without an add packet (never shown to clients)
     std::uint64_t                     cameraRid = 0; // the recorded player itself
-    std::unique_ptr<WideJob>   wide;
     std::unique_ptr<Pending>   pending;   // before the player is known
     std::shared_ptr<Recording> recording; // the armed player's connection
     std::string                player;    // known once recording
@@ -815,7 +804,6 @@ private:
     std::shared_ptr<Recording> start(std::string const& name, Pending& pending, Group const* group = nullptr);
     void stopAll(std::string const& reason);
     void onTick();
-    void runWide(Clock::time_point now);
     bool captureArea(std::uint64_t key, int pid, std::string const& data, Clock::time_point now);
     bool groupAccept(Conn& c, std::uint64_t key, int pid, std::string const& data, Clock::time_point now);
     void syncActors(Clock::time_point now);
@@ -824,7 +812,6 @@ private:
     ll::mod::NativeMod&                     mSelf;
     std::string                             mServer = "bds";
     bool                                    mFillTest = false;
-    bool                                    mWideGenerate = false; // generate never-visited chunks for /beous wide
     bool                                    mEveryone = false; // config "everyoneCanUse": /beous for every player, not only OPs
     std::filesystem::path                   mDir;
     std::mutex                              mMutex;
@@ -999,6 +986,12 @@ public:
     [[nodiscard]] Window squareView(void const* view);
     [[nodiscard]] int  cameraCount() const { return mCamCount.load(std::memory_order_relaxed); }
     [[nodiscard]] bool hasCams() const { return mCamCount.load(std::memory_order_relaxed) > 0; }
+    // A connection Beous opened for one of its cameras (not a name: anyone can join as "Cam_..." where XUIDs are
+    // not checked).
+    [[nodiscard]] bool isCameraConnection(std::uint64_t hash) {
+        std::lock_guard lock(mMutex);
+        return mCamHashes.contains(hash);
+    }
     int hideCameras(std::uint64_t key, Packet const& packet, std::string const& data, std::string& replacement, bool ownRecording = false);
 
 private:
@@ -1274,39 +1267,9 @@ bool BeousMod::captureArea(std::uint64_t key, int pid, std::string const& data, 
 // ------------------------------------------------------------------ live area: packets about actors
 
 // BDS shows the camera only the players near it. Anyone else inside the area is added to the recording here:
-// AddPlayer as BDS itself builds it (Actor::tryCreateAddActorPacket), then MovePlayer while they move, and
-// RemoveActor when they leave the area or the server. If BDS starts showing such a player to the camera itself, ours
-// is removed first so the replay never has the same player twice.
-
-std::string movePlayerBytes(std::uint64_t runtimeId, Vec3 const& pos, Vec2 const& rot, bool onGround) {
-    std::string out;
-    putVarUInt(out, 19);
-    auto putVarUInt64 = [&](std::uint64_t v) {
-        while (v > 0x7f) {
-            out.push_back(static_cast<char>((v & 0x7f) | 0x80));
-            v >>= 7;
-        }
-        out.push_back(static_cast<char>(v));
-    };
-    auto putF32 = [&](float f) {
-        char b[4];
-        std::memcpy(b, &f, 4);
-        out.append(b, 4);
-    };
-    putVarUInt64(runtimeId);
-    putF32(pos.x);
-    putF32(pos.y);
-    putF32(pos.z);
-    putF32(rot.x); // pitch
-    putF32(rot.y); // yaw
-    putF32(rot.y); // head yaw
-    out.push_back(0); // mode: normal
-    out.push_back(onGround ? 1 : 0);
-    putVarUInt64(0); // not riding
-    out.push_back(0); // no teleport data
-    putVarUInt64(0); // tick
-    return out;
-}
+// AddPlayer as BDS itself builds it (Actor::tryCreateAddActorPacket), then what BDS sends about them (captureActor,
+// onBroadcast), and RemoveActor when they leave the area or the server. If BDS starts showing such a player to the
+// camera itself, ours is removed first so the replay never has the same player twice.
 
 std::string removeActorBytes(std::int64_t uniqueId) {
     std::string   out;
@@ -1778,107 +1741,6 @@ bool BeousMod::groupAccept(Conn& c, std::uint64_t key, int pid, std::string cons
     return true;
 }
 
-void BeousMod::runWide(Clock::time_point now) {
-    constexpr int  kBuildPerRun = 16; // chunks serialized per run (4 runs a second)
-    constexpr auto kTileTimeout = std::chrono::seconds(45);
-    constexpr int  kMargin      = 5; // chunks loaded around a tile so that its border chunks get decorated
-    struct Taken {
-        std::uint64_t              key;
-        std::unique_ptr<WideJob>   job;
-        std::shared_ptr<Recording> rec;
-        std::string                player;
-    };
-    std::vector<Taken> taken;
-    {
-        std::lock_guard lock(mMutex);
-        for (auto& [k, c] : mConns)
-            if (c.wide && c.recording) taken.push_back({k, std::move(c.wide), c.recording, c.player});
-    }
-    if (taken.empty()) return;
-    auto level = ll::service::getLevel();
-    auto mode  = mWideGenerate ? ChunkSourceViewGenerateMode::GenerateAll
-                               : ChunkSourceViewGenerateMode::GenerateTickingAndSavedOnly;
-    for (auto& t : taken) {
-        auto& job    = *t.job;
-        auto  dim    = level ? level->getDimension(job.dimId).lock() : nullptr;
-        auto* player = level ? level->getPlayer(t.player) : nullptr;
-        if (!dim || !player) continue; // try again next run
-        auto& main  = *dim->mChunkSource;
-        int   built = 0;
-        if (job.view) {
-            for (auto it = job.pending.begin(); it != job.pending.end() && built < kBuildPerRun;) {
-                auto lc = job.view->getExistingChunk(ChunkPos{it->first, it->second});
-                // Blocks are final once the chunk is decorated. The later steps (replacement data for old worlds,
-                // light) need the neighbours to be one step further, which the view's margin cannot give every chunk;
-                // light is not part of what is sent anyway.
-                if (lc && lc->mLoadState->load() < ChunkState::DecorationPostProcessed) lc = nullptr;
-                if (lc) {
-                    auto packets = buildChunkPackets(*dim, job.dimId, *lc, it->first, it->second);
-                    t.rec->packet(now, packets.level);
-                    t.rec->packet(now, packets.sub);
-                    ++job.written;
-                    ++built;
-                    it = job.pending.erase(it);
-                } else ++it;
-            }
-            if (!job.pending.empty() && now - job.tileStarted > kTileTimeout) {
-                std::map<int, int> states;
-                for (auto& [x, z] : job.pending) {
-                    auto lc = job.view->getExistingChunk(ChunkPos{x, z});
-                    ++states[lc ? static_cast<int>(lc->mLoadState->load()) : -1];
-                }
-                std::string text;
-                for (auto& [st, n] : states) text += std::to_string(st) + ":" + std::to_string(n) + " ";
-                getSelf().getLogger().warn("Area: {} chunks could not be loaded (state {})", job.pending.size(), text);
-            }
-            if (job.pending.empty() || now - job.tileStarted > kTileTimeout) {
-                job.skipped += job.pending.size();
-                job.pending.clear();
-                job.previous.push_back(std::move(job.view));
-                while (job.previous.size() > 3) job.previous.pop_front(); // lets BDS unload old tiles
-            }
-        }
-        while (!job.view && !job.tiles.empty()) {
-            auto tile = std::move(job.tiles.front());
-            job.tiles.pop_front();
-            if (tile.chunks.empty()) continue;
-            job.view = player->$_createChunkSource(main);
-            if (!job.view) {
-                job.skipped += tile.chunks.size();
-                continue;
-            }
-            job.pending     = std::move(tile.chunks);
-            job.tileStarted = now;
-            // kMargin chunks around the tile: a chunk is only decorated once the chunks around it are far enough along.
-            job.view->move(
-                BlockPos{(tile.x0 - kMargin) * 16, 0, (tile.z0 - kMargin) * 16},
-                BlockPos{(tile.x1 + kMargin) * 16 + 15, 0, (tile.z1 + kMargin) * 16 + 15},
-                false, // a square, not a circle
-                mode,
-                [](gsl::span<std::shared_ptr<LevelChunk>>) {},
-                nullptr
-            );
-        }
-    }
-    std::lock_guard lock(mMutex);
-    for (auto& t : taken) {
-        auto& job = *t.job;
-        if (job.tiles.empty() && !job.view) {
-            auto secs = std::chrono::duration_cast<std::chrono::seconds>(now - job.started).count();
-            getSelf().getLogger().info(
-                "{}: area terrain written ({} chunks, {} unreadable, {} s)",
-                t.player,
-                job.written,
-                job.skipped,
-                secs
-            );
-            continue;
-        }
-        auto it = mConns.find(t.key);
-        if (it != mConns.end() && it->second.recording == t.rec && !it->second.wide) it->second.wide = std::move(t.job);
-    }
-}
-
 void BeousMod::registerSquareViews(Player& player, Cam& cam) {
     std::shared_ptr<ChunkViewSource> const&       own       = player.mChunkSource;
     std::shared_ptr<NetworkChunkPublisher> const& publisher = player.mChunkPublisherView;
@@ -2084,6 +1946,10 @@ void BeousMod::onTick() {
         if (mTicks % 200 == 0)
             for (auto& [k, c] : mConns) std::erase_if(c.seen, [&](auto const& e) { return now - e.second > std::chrono::seconds(5); });
     }
+    if (mTicks % 200 == 0) { // a grid's or cam's dedupe hashes (used only for 2 seconds); without rotation a part runs for days
+        std::lock_guard lock(mMutex);
+        for (auto& [k, g] : mGroups) std::erase_if(g->seen, [&](auto const& e) { return now - e.second > std::chrono::seconds(5); });
+    }
     std::vector<std::pair<std::string, std::vector<FillRequest>>> work;
     {
         std::lock_guard lock(mMutex);
@@ -2108,7 +1974,6 @@ void BeousMod::onTick() {
             } else ++it;
         }
     }
-    runWide(now);
     if (work.empty()) return;
     auto level   = ll::service::getLevel();
     auto network = ll::service::getNetworkSystem();
@@ -2413,7 +2278,6 @@ void BeousMod::readConfig() {
     mInnerMargin   = std::clamp(cfg.value("innerMargin", -1), -1, 12);
     gMaxFileBytes  = static_cast<std::uint64_t>(mMaxFileMiB) << 20;
     gMaxQueueBytes = static_cast<std::uint64_t>(mMaxQueueMiB) << 20;
-    mWideGenerate = cfg.value("wideGenerate", false);
     mEveryone     = cfg.value("everyoneCanUse", false);
     if (mFillTest) getSelf().getLogger().warn("fillTest: filling terrain without counting the client's own replies (testing only)");
     mDir    = std::filesystem::path(std::u8string_view(
@@ -3103,7 +2967,7 @@ struct Commands {
             mod.mEveryone ? CommandPermissionLevel::Any : CommandPermissionLevel::GameDirectors
         );
 
-        // /beous grid <name> <x1> <z1> <x2> <z2> [tile] [title]
+        // /beous grid <name> <x1> <z1> <x2> <z2> [tile]
         cmd.overload<GridParam>()
             .text("grid")
             .required("name")
@@ -3182,7 +3046,7 @@ struct Commands {
                 );
             });
 
-        // /beous cam <name> <x> <y> <z> [radius] [title]: one fixed virtual camera
+        // /beous cam <name> <x> <y> <z> [radius]: one fixed virtual camera
         cmd.overload<CamParam>()
             .text("cam")
             .required("name")
@@ -3301,7 +3165,7 @@ struct Commands {
                     output.error("{} is not being recorded", p.name);
                     return;
                 }
-                it->second.title = p.title.substr(0, 64);
+                it->second.title = utf8Prefix(p.title, 64);
                 if (it->second.group) {
                     it->second.group->title = it->second.title;
                     if (auto rec = it->second.group->rec)
@@ -3344,12 +3208,25 @@ struct Commands {
                 char hexId[9];
                 std::snprintf(hexId, sizeof(hexId), "%08x", static_cast<unsigned>(std::random_device{}()));
                 auto id = std::to_string(ms) + "-" + hexId;
-                std::ofstream(dir / (id + ".json")) << nlohmann::json{
-                    {"version",   1                                },
-                    {"recording", newest.filename().string()       },
-                    {"name",      newest.stem().string()           },
-                    {"by",        origin.getName()                 }
-                }.dump();
+                // Written beside it and renamed when complete: a converter watching the folder never reads half a file.
+                auto file = dir / (id + ".json"), tmp = dir / (id + ".json.tmp");
+                {
+                    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                    out << nlohmann::json{
+                        {"version",   1                                },
+                        {"recording", newest.filename().string()       },
+                        {"name",      newest.stem().string()           },
+                        {"by",        origin.getName()                 }
+                    }.dump();
+                    if (!out.flush()) ec = std::make_error_code(std::errc::io_error);
+                }
+                if (!ec) std::filesystem::rename(tmp, file, ec);
+                if (ec) {
+                    std::error_code ignored;
+                    std::filesystem::remove(tmp, ignored);
+                    output.error("Cannot write the conversion request: {}", ec.message());
+                    return;
+                }
                 output.success("Conversion requested: {} (if a converter is running, it writes the zip when done)", newest.filename().string());
         };
         cmd.overload().text("convert").execute([convert](CommandOrigin const& origin, CommandOutput& output) {
@@ -3568,9 +3445,11 @@ LL_TYPE_INSTANCE_HOOK(
     uchar clientMaxChunkRadius
 ) {
     constexpr uint kLimit = beous::BeousMod::kMaxGrantedRadius;
-    if (beous::BeousMod::getInstance().hasCams() && requestedRadius > this->mMaxChunkRadius) {
-        // the cameras' names start with "Cam_" and they have no XUID (an Xbox gamertag cannot contain "_")
-        if (this->getRealName().starts_with("Cam_") && this->getXuid().empty())
+    auto& mod = beous::BeousMod::getInstance();
+    if (mod.hasCams() && requestedRadius > this->mMaxChunkRadius) {
+        // Only Beous's own camera connections. Until 2026-12-13 a name starting with "Cam_" and no XUID was enough,
+        // which any player could have on a server that does not check XUIDs (offline mode, some proxies).
+        if (mod.isCameraConnection(this->getNetworkIdentifier().getHash()))
             this->mMaxChunkRadius = std::min(requestedRadius, kLimit);
     }
     origin(requestedRadius, clientMaxChunkRadius);

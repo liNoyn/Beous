@@ -4,7 +4,7 @@
 
 # Beous for LeviLamina
 
-**バージョン 0.1.0** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**バージョン 0.1.1** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 Bedrock Dedicated Server（BDS）の中でリプレイを録画する、[LeviLamina](https://github.com/LiteLDev/LeviLamina) のサーバー MOD です。
 

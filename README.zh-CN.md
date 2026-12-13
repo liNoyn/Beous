@@ -4,7 +4,7 @@
 
 # Beous for LeviLamina
 
-**版本 0.1.0** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**版本 0.1.1** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 在 Bedrock Dedicated Server（BDS）内部录制回放的 [LeviLamina](https://github.com/LiteLDev/LeviLamina) 服务端模组。
 

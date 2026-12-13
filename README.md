@@ -4,7 +4,7 @@
 
 # Beous for LeviLamina
 
-**Version 0.1.0** · **Author: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**Version 0.1.1** · **Author: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 A [LeviLamina](https://github.com/LiteLDev/LeviLamina) server mod that records replays inside a Bedrock Dedicated Server (BDS).
 

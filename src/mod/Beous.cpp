@@ -807,6 +807,7 @@ private:
     bool captureArea(std::uint64_t key, int pid, std::string const& data, Clock::time_point now);
     bool groupAccept(Conn& c, std::uint64_t key, int pid, std::string const& data, Clock::time_point now);
     void syncActors(Clock::time_point now);
+    void placeBeforeJoin(ServerPlayer& player);
     void captureActor(std::uint64_t key, std::uint64_t rid, std::string const& data, Clock::time_point now);
 
     ll::mod::NativeMod&                     mSelf;
@@ -1009,7 +1010,13 @@ private:
     std::uint64_t                           mTicks = 0;
     std::unordered_map<std::uint64_t, int>  mConnDim;      // connection -> dimension of its player (refreshed)
     std::atomic<int>                        mLiveAreas{0}; // recordings with a live area
-    std::unordered_map<std::int64_t, std::uint64_t> mUniqueToRuntime; // players' unique id -> runtime id
+    // Actors' unique id -> runtime id (RemoveActor carries only the unique id). Kept for a while after the actor is
+    // gone: its RemoveActor can be sent after the next syncActors.
+    struct KnownActor {
+        std::uint64_t     rid;
+        Clock::time_point seen;
+    };
+    std::unordered_map<std::int64_t, KnownActor> mUniqueToRuntime;
     std::map<int, std::uint64_t>            mBroadcastCounts; // packet id -> recorded from broadcasts (diagnostics)
     std::uint64_t                           mOwnSkipped = 0;  // camera copies skipped as already recorded
     int                                     mConnectionSeq = 0;
@@ -1075,7 +1082,7 @@ bool BeousMod::onSend(NetworkIdentifier const& id, Packet const& packet, std::st
         } else if (pid == 14) {
             std::int64_t uid;
             if (removeActorUniqueId(data, uid))
-                if (auto r = mUniqueToRuntime.find(uid); r != mUniqueToRuntime.end()) c.bdsShown.erase(r->second);
+                if (auto r = mUniqueToRuntime.find(uid); r != mUniqueToRuntime.end()) c.bdsShown.erase(r->second.rid);
         }
         if (pid == kLevelChunk) c.fill.level(data, now);
         else if (pid == kSubChunk && static_cast<int>(packet.getId()) == kSubChunk)
@@ -1411,8 +1418,7 @@ void BeousMod::syncActors(Clock::time_point now) {
     };
     auto level = ll::service::getLevel();
     if (!level) return;
-    std::vector<Seen>                               actors;
-    std::unordered_map<std::int64_t, std::uint64_t> uids;
+    std::vector<Seen> actors;
     for (Actor* a : level->getRuntimeActorList()) {
         if (!a) continue;
         auto const& p = a->getPosition();
@@ -1424,14 +1430,17 @@ void BeousMod::syncActors(Clock::time_point now) {
             static_cast<int>(std::floor(p.x)),
             static_cast<int>(std::floor(p.z))
         };
-        uids[s.uid] = s.rid;
         actors.push_back(s);
     }
     std::vector<std::pair<std::shared_ptr<Recording>, std::string>>                 out;
     std::vector<std::tuple<std::uint64_t, std::shared_ptr<Recording>, Actor*, std::uint64_t>> adds;
     {
         std::lock_guard lock(mMutex);
-        mUniqueToRuntime.swap(uids);
+        // Not replaced by the actors alive now: falling gravel that landed just before this had its RemoveActor
+        // dropped (unknown id) and stayed in the recording, floating (2026-12-17).
+        for (auto& s : actors) mUniqueToRuntime[s.uid] = {s.rid, now};
+        if (mTicks % 200 == 0)
+            std::erase_if(mUniqueToRuntime, [&](auto const& e) { return now - e.second.seen > std::chrono::seconds(10); });
         for (auto& [k, c] : mConns) {
             if (!c.recording || !c.area) continue;
             std::unordered_set<std::uint64_t> inside;
@@ -1558,7 +1567,7 @@ int BeousMod::hideCameras(std::uint64_t key, Packet const& packet, std::string c
         if (!removeActorUniqueId(data, uid)) return 0;
         std::lock_guard lock(mMutex);
         auto            r = mUniqueToRuntime.find(uid);
-        return r != mUniqueToRuntime.end() && isCam(r->second) ? 1 : 0;
+        return r != mUniqueToRuntime.end() && isCam(r->second.rid) ? 1 : 0;
     }
     case 9: // Text: "<camera> joined / left the game"
         if (data.find("multiplayer.player.") == std::string::npos) return 0;
@@ -1686,13 +1695,16 @@ bool BeousMod::groupAccept(Conn& c, std::uint64_t key, int pid, std::string cons
         if (!removeActorUniqueId(data, uid)) return primary;
         auto r = mUniqueToRuntime.find(uid);
         if (r == mUniqueToRuntime.end()) return primary;
-        rid    = r->second;
+        rid    = r->second.rid;
         hasRid = true;
     }
     if (hasRid) {
         if (mCamRids.contains(rid) && rid != c.cameraRid) return false; // another camera: never in the recording
         if (rid == c.cameraRid) return primary;                          // a camera itself: only the recorded one
         if (pid == 12 || pid == 13 || pid == 15) {
+            // An actor can come and go between two syncActors: its id is known from here on.
+            std::int64_t uid;
+            if (pid != 12 && removeActorUniqueId(data, uid)) mUniqueToRuntime[uid] = {rid, now}; // same first field
             auto& who   = g.present[rid];
             bool  first = who.empty();
             who.insert(key);
@@ -1917,6 +1929,18 @@ void BeousMod::tickCams() {
         }
         auto const& pos = player->getPosition();
         c.client->sendInput(pos.x, pos.y, pos.z);
+    }
+}
+
+// The player of a camera exists, its game start is not sent yet: put it where it will film, so that the recording
+// (and the replay) starts there. Until 2026-12-17 every recording began at the world spawn, with the chunks there, and
+// the viewer had to teleport to what was recorded.
+void BeousMod::placeBeforeJoin(ServerPlayer& player) {
+    std::lock_guard lock(mCamMutex);
+    for (auto& c : mCams) {
+        if (c.client->hash() != player.getNetworkIdentifier().getHash()) continue;
+        if (player.getDimensionId().mValue == c.dim) player.moveTo(Vec3{c.x, c.y, c.z}, Vec2{0, 0});
+        return;
     }
 }
 
@@ -3532,6 +3556,7 @@ bool BeousMod::enable() {
     }
     auto& bus = ll::event::EventBus::getInstance();
     mConnect  = bus.emplaceListener<ll::event::PlayerConnectEvent>([this](ll::event::PlayerConnectEvent& e) {
+        if (hasCams()) placeBeforeJoin(e.self());
         if (active()) onConnect(e.networkIdentifier(), e.self().getRealName(), e.self().getRuntimeID().rawID);
     });
     mTick     = bus.emplaceListener<ll::event::ServerLevelTickEvent>([this](ll::event::ServerLevelTickEvent&) {

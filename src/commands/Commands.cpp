@@ -412,7 +412,7 @@ struct Commands {
             std::uint64_t bytes = 0;
             std::size_t   kept  = 0;
             for (auto& f : files) bytes += f.size, kept += f.kept;
-            output.success("{} recordings, {:.1f} GiB ({} marked to be kept); {:.1f} GiB free", files.size(), gib(bytes), kept, gib(mod.mFreeBytes));
+            output.success("{} recordings, {:.1f} GiB ({} marked to be kept); {:.1f} GiB free", files.size(), gib(bytes), kept, gib(mod.freeSpace().value_or(0)));
             auto& rules = mod.mStorageRules;
             if (!rules.any()) {
                 output.success("No limits are set (keepDays, maxRecordingsGiB in config.json)");
@@ -446,7 +446,7 @@ struct Commands {
                 mib(gQueueBudget.peak()),
                 limit ? std::to_string(limit >> 20) : "none"
             );
-            output.success("disk: {:.1f} GiB free, recordings stop below {:.1f}", gib(mod.mFreeBytes), mod.mMinFreeMiB / 1024.0);
+            output.success("disk: {:.1f} GiB free, recordings stop below {:.1f}", gib(mod.freeSpace().value_or(0)), mod.mMinFreeMiB / 1024.0);
             for (auto& s : mod.mSaving)
                 output.success("being finished: {} ({:.1f} MiB to go)", utf8(s.rec->path().filename()), mib(s.rec->queued()));
             if (mod.mRecovery.running()) output.success("looking for recordings that were cut off");

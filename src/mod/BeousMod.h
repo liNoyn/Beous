@@ -202,7 +202,8 @@ private:
     std::uint64_t          mSessionSeq = 0;
     Clock::time_point      mWarnedQueue{};
     Meter                  mServerTicks, mOwnTicks; // from tick to tick, and Beous's own part of it
-    std::uint64_t          mFreeBytes = 0;          // on the recordings' disk, every second
+    std::uint64_t          mFreeBytes = 0;          // freeSpace(), every second while something records or is scheduled
+    [[nodiscard]] std::optional<std::uint64_t> freeSpace() const;
     bool                   mRecordChat = true;      // config "recordChat"
 
     std::string beginSession(Session s);

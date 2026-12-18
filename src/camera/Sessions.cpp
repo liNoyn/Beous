@@ -9,7 +9,9 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -330,6 +332,15 @@ void BeousMod::restartLost(Session& s) {
     }
 }
 
+// On the recordings' disk. The folder is made with the first recording: until then, the disk it will be on.
+std::optional<std::uint64_t> BeousMod::freeSpace() const {
+    std::error_code ec;
+    auto            space = std::filesystem::space(mDir, ec);
+    if (ec) space = std::filesystem::space(getSelf().getModDir(), ec);
+    if (ec) return std::nullopt;
+    return space.available;
+}
+
 // Every second: parts that are long or large enough, a disk that is nearly full, cameras that are gone.
 void BeousMod::tickSessions() {
     if (!mRestored) {
@@ -346,13 +357,11 @@ void BeousMod::tickSessions() {
             rebuildCamIndex();
         }
     }
-    std::error_code ec;
-    auto            space = std::filesystem::space(mDir, ec);
-    // The folder is made with the first recording: until then, the disk it will be on.
-    if (ec) space = std::filesystem::space(getSelf().getModDir(), ec);
-    mFreeBytes = ec ? 0 : space.available;
+    if (mSessions.empty() && !active() && mSchedules.empty()) return; // asking for the free space takes most of a ms
+    auto free  = freeSpace();
+    mFreeBytes = free.value_or(0);
     if (mSessions.empty() && !active()) return;
-    if (!ec && space.available < static_cast<std::uintmax_t>(mMinFreeMiB) << 20) {
+    if (free && *free < static_cast<std::uint64_t>(mMinFreeMiB) << 20) {
         getSelf().getLogger().error("Free disk space is below {} MiB, stopping all recordings", mMinFreeMiB);
         for (auto& [k, s] : mSessions) stopCameras(s, "disk-low");
         mSessions.clear();

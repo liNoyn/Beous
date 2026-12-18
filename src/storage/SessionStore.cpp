@@ -27,7 +27,8 @@ void BeousMod::saveSessions() {
             {"cells",  {s.cellsX, s.cellsZ}                                     },
             {"pos",    {s.x, s.y, s.z}                                          },
             {"radius", s.radius                                                 },
-            {"part",   s.part                                                   }
+            {"part",   s.part                                                   },
+            {"scheduled", s.scheduled                                           }
         });
     try {
         // a crash while writing must not leave a broken file: write beside it, then replace
@@ -95,6 +96,7 @@ void BeousMod::loadSessions() {
             s.z      = p[2].get<float>();
             s.radius = j.value("radius", 8);
             s.part   = j.value("part", 0);
+            s.scheduled = j.value("scheduled", "");
             if (auto why = wrong(s)) throw std::runtime_error(why);
             mToRestore.push_back(s);
         } catch (std::exception const& e) {

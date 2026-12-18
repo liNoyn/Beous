@@ -117,6 +117,7 @@ bool BeousMod::onSend(NetworkIdentifier const& id, Packet const& packet, std::st
             }
         }
     }
+    if (pid == 9 && !mRecordChat) rec.reset(); // Text: chat, /say, /tell, join messages
     if (rec && !preface.empty()) rec->packet(now, preface);
     if (rec && !skipOwn) rec->packet(now, recordData);
     return withhold;

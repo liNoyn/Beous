@@ -96,6 +96,13 @@ void BeousMod::readConfig() {
     gQueueBudget.limit = static_cast<std::uint64_t>(limit("maxTotalQueueMiB", 1024)) << 20;
     mRecover       = flag("recover", true);
     mEveryone      = flag("everyoneCanUse", false);
+    mRecordChat    = flag("recordChat", true);
+    mStorageRules.keepDays = number("keepDays", 0, 0, 36500);
+    mStorageRules.maxBytes = static_cast<std::uint64_t>(number("maxRecordingsGiB", 0, 0, kMaxMiB >> 10)) << 30;
+    mAutoDelete            = flag("autoDelete", false);
+    mSchedules.clear();
+    if (auto it = cfg.find("schedules"); it != cfg.end())
+        mSchedules = readSchedules(*it, [&](std::string const& m) { log.warn("config.json: \"schedules\": {}", m); });
     if (mFillTest) log.warn("fillTest: filling terrain without counting the client's own replies (testing only)");
     auto dir = text("dir", "records");
     mDir     = fromUtf8(dir);

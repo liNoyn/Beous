@@ -346,9 +346,12 @@ void BeousMod::tickSessions() {
             rebuildCamIndex();
         }
     }
-    if (mSessions.empty() && !active()) return;
     std::error_code ec;
     auto            space = std::filesystem::space(mDir, ec);
+    // The folder is made with the first recording: until then, the disk it will be on.
+    if (ec) space = std::filesystem::space(getSelf().getModDir(), ec);
+    mFreeBytes = ec ? 0 : space.available;
+    if (mSessions.empty() && !active()) return;
     if (!ec && space.available < static_cast<std::uintmax_t>(mMinFreeMiB) << 20) {
         getSelf().getLogger().error("Free disk space is below {} MiB, stopping all recordings", mMinFreeMiB);
         for (auto& [k, s] : mSessions) stopCameras(s, "disk-low");

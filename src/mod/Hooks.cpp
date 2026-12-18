@@ -40,23 +40,22 @@ LL_TYPE_INSTANCE_HOOK(
     std::string const&       data
 ) {
     auto& mod = beous::BeousMod::getInstance();
-    std::string replacement;
-    if (mod.hasCams()) {
-        switch (mod.hideCameras(id.getHash(), packet, data, replacement)) {
-        case 1:
-            return; // about a virtual camera, to a real player: never sent
-        case 2: {
-            if (mod.active() && mod.onSend(id, packet, replacement)) return;
-            origin(id, packet, replacement);
-            return;
-        }
-        default:
-            break;
-        }
+    if (!mod.hasCams() && !mod.active()) {
+        origin(id, packet, data);
+        return;
     }
-    // An answer to our own terrain request is recorded only: the client never asked for it.
-    if (mod.active() && mod.onSend(id, packet, data)) return;
-    origin(id, packet, data);
+    auto        start = std::chrono::steady_clock::now();
+    std::string replacement;
+    int         hide = mod.hasCams() ? mod.hideCameras(id.getHash(), packet, data, replacement) : 0;
+    auto const& out  = hide == 2 ? replacement : data;
+    // 1: about a virtual camera, to a real player: never sent. An answer to our own terrain request is recorded only:
+    // the client never asked for it.
+    bool send = hide != 1 && !(mod.active() && mod.onSend(id, packet, out));
+    mod.mSendNanos += static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count()
+    );
+    ++mod.mSendCount;
+    if (send) origin(id, packet, out);
 }
 
 LL_TYPE_INSTANCE_HOOK(

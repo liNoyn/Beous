@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -30,10 +31,13 @@
 #include "camera/VirtualClient.h"
 #include "camera/Window.h"
 #include "mod/Common.h"
+#include "mod/Meter.h"
 #include "recording/Connection.h"
 #include "recording/Recording.h"
 #include "recording/Recovery.h"
+#include "recording/Schedule.h"
 #include "recording/TerrainFill.h"
+#include "storage/Storage.h"
 
 namespace beous {
 
@@ -73,6 +77,9 @@ public:
     // to whoever can see it. Recorded here, before the recipients are chosen (nobody near, or the actor itself
     // excluded, still counts).
     void onBroadcast(int dimId, int bx, int bz, std::uint64_t actorRid, Packet const& packet);
+
+    // What the send hook spent on recording and hiding cameras.
+    std::atomic<std::uint64_t> mSendNanos{0}, mSendCount{0};
 
 private:
     void readConfig();
@@ -146,6 +153,7 @@ public:
     struct Session {
         std::uint64_t            id = 0; // of this start of it: a stopped and restarted session is another one
         std::string              name, kind, title; // kind: "grid" or "cam"
+        std::string              scheduled; // started by a schedule: the day (scheduledDay)
         int                      dim = 0;
         AreaBounds               area{0, 0, 0, 0, 0};
         int                      cellsX = 1, cellsZ = 1, radius = 8, part = 0; // grid: cameras across and down
@@ -193,6 +201,31 @@ private:
     static constexpr auto  kSaveWait = std::chrono::milliseconds(15);
     std::uint64_t          mSessionSeq = 0;
     Clock::time_point      mWarnedQueue{};
+    Meter                  mServerTicks, mOwnTicks; // from tick to tick, and Beous's own part of it
+    std::uint64_t          mFreeBytes = 0;          // on the recordings' disk, every second
+    bool                   mRecordChat = true;      // config "recordChat"
+
+    std::string beginSession(Session s);
+
+    // Config "schedules" (Upkeep.cpp).
+    struct ScheduleState {
+        std::string       stopped;   // the day on which someone stopped it by hand: not started again for that day
+        Clock::time_point retryAt{};
+    };
+    std::vector<Schedule>                mSchedules;
+    std::map<std::string, ScheduleState> mScheduleStates;
+    Clock::time_point                    mLastPlayer{}; // when a player, not a camera, was last here
+    void                                 tickSchedules();
+
+    // Config "keepDays", "maxRecordingsGiB", "autoDelete" (Upkeep.cpp).
+    StorageRules      mStorageRules;
+    bool              mAutoDelete = false;
+    std::thread       mStorageThread;
+    std::atomic<bool> mStorageRunning{false}, mStorageStop{false};
+    std::size_t       mStorageReported = 0; // the storage thread's
+    Clock::time_point mNextStorage{};
+    void              tickStorage();
+    void              stopStorage();
     bool        carryOver(Session& s);
     void        saveSessions();
     void        loadSessions();

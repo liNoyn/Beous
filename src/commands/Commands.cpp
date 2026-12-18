@@ -21,6 +21,7 @@
 #include "mc/server/commands/CommandOrigin.h"
 #include "mc/server/commands/CommandOutput.h"
 #include "mc/server/commands/CommandPermissionLevel.h"
+#include "mc/world/actor/Actor.h"
 
 #include "recording/Packets.h"
 
@@ -43,6 +44,14 @@ struct CamParam {
 struct NameParam {
     std::string name;
 };
+
+struct MarkParam {
+    std::string name;
+    std::string text;
+};
+
+double mib(std::uint64_t bytes) { return static_cast<double>(bytes) / (1u << 20); }
+double gib(std::uint64_t bytes) { return static_cast<double>(bytes) / (1u << 30); }
 
 struct TitleParam {
     std::string name;
@@ -226,6 +235,7 @@ struct Commands {
                         ++it;
                         continue;
                     }
+                    if (!it->second.scheduled.empty()) mod.mScheduleStates[it->first].stopped = it->second.scheduled;
                     auto  end = mod.stopCameras(it->second, {});
                     auto& s   = it->second;
                     if (end.result && !end.result->complete()) output.error("{}: last part {}", s.name, end.result->text());
@@ -304,6 +314,8 @@ struct Commands {
                 std::erase_if(files, [&](auto const& f) {
                     for (auto& [k, s] : mod.mSessions)
                         if (s.group && s.group->rec && s.group->rec->path().filename() == f.filename()) return true;
+                    for (auto& s : mod.mSaving) // stopped, but not all written
+                        if (s.rec->path().filename() == f.filename()) return true;
                     return false;
                 });
                 if (files.empty()) {
@@ -351,6 +363,114 @@ struct Commands {
         cmd.overload<NameParam>().text("convert").required("name").execute(
             [convert](CommandOrigin const& origin, CommandOutput& output, NameParam const& p) { convert(origin, output, p.name); }
         );
+
+        // /beous mark <name> <text>: a moment to find again later, in the recording and in markers.jsonl
+        cmd.overload<MarkParam>().text("mark").required("name").required("text").execute(
+            [&mod](CommandOrigin const& origin, CommandOutput& output, MarkParam const& p) {
+                std::shared_ptr<Recording> rec;
+                int                        part = 1;
+                if (auto it = mod.mSessions.find(lower(p.name)); it != mod.mSessions.end() && it->second.group)
+                    rec = it->second.group->rec, part = it->second.part;
+                else {
+                    std::lock_guard lock(mod.mMutex);
+                    for (auto& [k, c] : mod.mConns)
+                        if (c.recording && !c.group && lower(c.recording->player()) == lower(p.name)) rec = c.recording;
+                }
+                if (!rec || rec->stopped()) {
+                    output.error("{} is not being recorded", p.name);
+                    return;
+                }
+                nlohmann::json mark{
+                    {"e",    "marker"                       },
+                    {"text", utf8Prefix(p.text, 128)        },
+                    {"by",   origin.getName()               },
+                    {"at",   stamp("%Y-%m-%dT%H:%M:%SZ")    },
+                    {"name", p.name                         },
+                    {"part", part                           }
+                };
+                if (auto* e = origin.getEntity()) {
+                    auto& pos         = e->getPosition();
+                    mark["dimension"] = e->getDimensionId().mValue;
+                    mark["position"]  = {pos.x, pos.y, pos.z};
+                }
+                auto ms = rec->elapsedMs();
+                rec->event(Clock::now(), mark);
+                // Beside the recordings, one line each: found without reading them, and across parts.
+                mark.erase("e");
+                mark["file"] = utf8(rec->path().filename());
+                mark["ms"]   = ms;
+                std::ofstream out(mod.mDir / "markers.jsonl", std::ios::binary | std::ios::app);
+                out << mark.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << "\n";
+                if (!out.flush()) output.error("Marked in the recording, but markers.jsonl cannot be written");
+                else output.success("{}: marked at {}:{:02} of part {}", p.name, ms / 60000, ms / 1000 % 60, part);
+            }
+        );
+
+        // /beous storage: what the recordings take, and what the limits would remove
+        cmd.overload().text("storage").execute([&mod](CommandOrigin const&, CommandOutput& output) {
+            auto          files = listRecordings(mod.mDir);
+            std::uint64_t bytes = 0;
+            std::size_t   kept  = 0;
+            for (auto& f : files) bytes += f.size, kept += f.kept;
+            output.success("{} recordings, {:.1f} GiB ({} marked to be kept); {:.1f} GiB free", files.size(), gib(bytes), kept, gib(mod.mFreeBytes));
+            auto& rules = mod.mStorageRules;
+            if (!rules.any()) {
+                output.success("No limits are set (keepDays, maxRecordingsGiB in config.json)");
+                return;
+            }
+            auto plan = planCleanup(files, rules, std::filesystem::file_time_type::clock::now());
+            bytes     = 0;
+            for (auto& f : plan) bytes += f.size;
+            output.success(
+                "{} are over the limits, {:.1f} GiB{}",
+                plan.size(),
+                gib(bytes),
+                plan.empty() ? "" : mod.mAutoDelete ? ": deleted within the hour" : ": nothing is deleted (autoDelete is off)"
+            );
+            for (std::size_t i = 0; i < plan.size() && i < 10; ++i)
+                output.success("  {} ({} MiB)", utf8(plan[i].path.filename()), plan[i].size >> 20);
+            if (plan.size() > 10) output.success("  and {} more", plan.size() - 10);
+        });
+
+        // /beous status: how Beous itself is doing
+        cmd.overload().text("status").execute([&mod](CommandOrigin const&, CommandOutput& output) {
+            auto server = mod.mServerTicks.summary(), own = mod.mOwnTicks.summary();
+            output.success("ticks (last minute): mean {:.1f} ms, p95 {:.1f}, p99 {:.1f}, longest {:.1f}", server.mean, server.p95, server.p99, server.max);
+            output.success("Beous in them: mean {:.2f} ms, p95 {:.2f}, p99 {:.2f}, longest {:.2f}", own.mean, own.p95, own.p99, own.max);
+            auto sent = mod.mSendCount.load();
+            output.success("packets looked at: {}, {:.1f} us each", sent, sent ? static_cast<double>(mod.mSendNanos.load()) / static_cast<double>(sent) / 1000 : 0.0);
+            auto limit = gQueueBudget.limit.load();
+            output.success(
+                "waiting to be written: {:.1f} MiB (most {:.1f}, limit {})",
+                mib(gQueueBudget.used()),
+                mib(gQueueBudget.peak()),
+                limit ? std::to_string(limit >> 20) : "none"
+            );
+            output.success("disk: {:.1f} GiB free, recordings stop below {:.1f}", gib(mod.mFreeBytes), mod.mMinFreeMiB / 1024.0);
+            for (auto& s : mod.mSaving)
+                output.success("being finished: {} ({:.1f} MiB to go)", utf8(s.rec->path().filename()), mib(s.rec->queued()));
+            if (mod.mRecovery.running()) output.success("looking for recordings that were cut off");
+            auto line = [&](std::string const& name, std::shared_ptr<Recording> const& rec) {
+                auto delay = rec->delay();
+                output.success("{}: {:.1f} MiB waiting for {} ms (longest {} ms)", name, mib(rec->queued()), delay.now.count(), delay.most.count());
+            };
+            for (auto& [k, s] : mod.mSessions) {
+                if (s.group && s.group->rec) line(s.name, s.group->rec);
+                else if (!s.group) {
+                    auto left = std::chrono::duration_cast<std::chrono::seconds>(s.retryAt - Clock::now()).count();
+                    output.success("{}: not recording, trying again in {} s", s.name, std::max<long long>(left, 0));
+                }
+                if (!s.lastEnd.empty()) output.success("  last trouble: {}", s.lastEnd);
+            }
+            for (auto& p : mod.mSchedules) {
+                auto it = mod.mSessions.find(lower(p.name));
+                output.success("schedule {}: {:02}:{:02} to {:02}:{:02}, {}", p.name, p.start / 60, p.start % 60, p.stop / 60, p.stop % 60,
+                    it == mod.mSessions.end() ? "waiting" : it->second.scheduled.empty() ? "started by hand instead" : "recording");
+            }
+            std::lock_guard lock(mod.mMutex);
+            for (auto& [k, c] : mod.mConns)
+                if (c.recording && !c.group) line("follow " + c.recording->player(), c.recording);
+        });
 
         // /beous list
         cmd.overload().text("list").execute([&mod](CommandOrigin const&, CommandOutput& output) {

@@ -42,17 +42,27 @@
 namespace beous {
 
 void BeousMod::onTick() {
+    struct Timed {
+        Meter&            meter;
+        Clock::time_point start = Clock::now();
+        ~Timed() { meter.add(Clock::now() - start); }
+    } timed{mOwnTicks};
     ++mTicks;
     {
         auto now  = Clock::now();
         mTickTime = mLastTick == Clock::time_point{} ? Clock::duration{} : now - mLastTick;
         mLastTick = now;
+        if (mTickTime.count()) mServerTicks.add(mTickTime);
     }
     if (!mSaving.empty()) finishSaves();
     startPendingCams();
     tickCams();
     runCarry();
-    if (mTicks % 20 == 0) tickSessions();
+    if (mTicks % 20 == 0) {
+        tickSessions();
+        tickSchedules();
+        tickStorage();
+    }
     if (mLiveAreas.load() > 0 && mTicks % 4 == 0) syncActors(Clock::now()); // 5 times a second
     if (mTicks % 5 != 0) return; // 4 times a second
     auto now = Clock::now();
@@ -141,6 +151,7 @@ bool BeousMod::enable() {
     });
     mStopping = bus.emplaceListener<ll::event::ServerStoppingEvent>([this](ll::event::ServerStoppingEvent&) {
         mRecovery.stop();
+        stopStorage();
         stopAll({});
     });
     registerCommand();
@@ -154,6 +165,7 @@ bool BeousMod::enable() {
 
 bool BeousMod::disable() {
     mRecovery.stop();
+    stopStorage();
     stopAll({}); // after this every hook sees active() == false and passes straight through
     // Like TpsMspt and InvLink: only drop the listeners. Removing them from the EventBus (or unhooking) while the
     // server stops destroyed the tick event's hook during a tick and crashed BDS (2026-11-14).

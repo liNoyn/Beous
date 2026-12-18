@@ -59,5 +59,5 @@ target("beous-tests")
         set_toolchains("clang-cl")
     end
     add_packages("levilamina", {links = {}, linkdirs = {}}) -- only for nlohmann_json's headers
-    add_files("tests/*.cpp", "src/recording/Brec.cpp", "src/recording/Recovery.cpp")
+    add_files("tests/*.cpp", "src/recording/Brec.cpp", "src/recording/Recovery.cpp", "src/recording/Schedule.cpp", "src/storage/Storage.cpp")
     add_includedirs("src")

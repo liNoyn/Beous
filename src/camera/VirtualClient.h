@@ -11,7 +11,7 @@
 #include <mutex>
 #include <string>
 
-#include "mod/VirtualPeer.h"
+#include "camera/VirtualPeer.h"
 
 class NetworkIdentifier;
 

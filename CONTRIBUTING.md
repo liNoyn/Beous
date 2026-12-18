@@ -19,6 +19,17 @@ pull request and uploads `bin/Beous/` as an artifact.
 Test on a local BDS with the LeviLamina version in `xmake.lua`. A change in behaviour comes with a description of
 how it was checked in the pull request (what was recorded, what was converted or inspected).
 
+## Layout
+
+| Folder | What is in it |
+|---|---|
+| `src/mod/` | The mod itself: `BeousMod.h` (its state), enabling and the tick (`Beous.cpp`), every hook into BDS (`Hooks.cpp`) |
+| `src/camera/` | Virtual cameras: their login, chunk windows, hiding them from players, and `/beous grid` and `cam` sessions |
+| `src/recording/` | Recording files, packets, connections, the live area, and several cameras feeding one recording |
+| `src/storage/` | `sessions.json` |
+| `src/config/` | `config.json` |
+| `src/commands/` | `/beous` |
+
 ## Rules
 
 - **Record what BDS sends.** A recording holds the packets BDS sent to the camera, unchanged. Do not rewrite them
@@ -31,7 +42,8 @@ how it was checked in the pull request (what was recorded, what was converted or
 ## Updating to a new Minecraft version
 
 1. Bump `levilamina` in `xmake.lua` to the version for the new BDS.
-2. Check the virtual camera's login (`src/mod/VirtualClient.cpp`): protocol number, login payload, resource pack
+2. Check the virtual camera's login (`src/camera/VirtualClient.cpp`): protocol number, login payload, resource pack
    responses. When BDS refuses a camera, its log shows the reason.
-3. Check the hooks in `src/mod/Beous.cpp` still resolve (the server fails to load the mod otherwise).
-4. Update the supported version in the three READMEs, `lip.toml` and `xmake.lua`.
+3. Check the hooks in `src/mod/Hooks.cpp` still resolve (the server fails to load the mod otherwise).
+4. Check the packet ids and fields Beous reads (`src/recording/Packets.h` and `Packets.cpp`).
+5. Update the supported version in the three READMEs, `lip.toml` and `xmake.lua`.

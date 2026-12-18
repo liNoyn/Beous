@@ -331,7 +331,6 @@ void BeousMod::onDisconnect(NetworkIdentifier const& id) {
     }
     if (!rec) return;
     rec->event(Clock::now(), nlohmann::json{{"e", "connection_end"}, {"connectionId", rec->connectionId}});
-    auto result = rec->finish({});
     {
         std::string text;
         {
@@ -341,20 +340,22 @@ void BeousMod::onDisconnect(NetworkIdentifier const& id) {
         }
         if (!text.empty()) getSelf().getLogger().info("Picked up from area broadcasts: {}", text);
     }
-    if (!result.complete()) {
-        getSelf().getLogger().error("{}: left, recording {}: {}", rec->player(), result.text(), rec->path().string());
-        return;
-    }
-    getSelf().getLogger().info(
-        "{}: left, recording saved ({} sections filled, {} replies): {}",
-        rec->player(),
-        filled,
-        answers,
-        rec->path().string()
-    );
+    save(rec, {}, [this, filled, answers](Recording& r, SaveResult const& result) {
+        if (!result.complete()) {
+            getSelf().getLogger().error("{}: left, recording {}: {}", r.player(), result.text(), r.path().string());
+            return;
+        }
+        getSelf().getLogger().info(
+            "{}: left, recording saved ({} sections filled, {} replies): {}",
+            r.player(),
+            filled,
+            answers,
+            r.path().string()
+        );
+    });
 }
 
-void BeousMod::stopAll(std::string const& reason) {
+void BeousMod::stopAll(std::string const& reason, bool wait) {
     std::vector<std::shared_ptr<Recording>> recs;
     {
         std::lock_guard lock(mMutex);
@@ -364,10 +365,40 @@ void BeousMod::stopAll(std::string const& reason) {
         mArmed.clear();
         updateActive();
     }
-    for (auto& r : recs) {
-        auto result = r->finish(reason);
-        if (result.complete()) getSelf().getLogger().info("{}: recording saved: {}", r->player(), r->path().string());
-        else getSelf().getLogger().error("{}: recording {}: {}", r->player(), result.text(), r->path().string());
+    for (auto& rec : recs)
+        save(rec, reason, [this](Recording& r, SaveResult const& result) {
+            if (result.complete()) getSelf().getLogger().info("{}: recording saved: {}", r.player(), r.path().string());
+            else getSelf().getLogger().error("{}: recording {}: {}", r.player(), result.text(), r.path().string());
+        });
+    if (wait) finishSaves(true);
+}
+
+std::optional<SaveResult> BeousMod::save(std::shared_ptr<Recording> const& rec, std::string const& reason, Saved done) {
+    if (mSaveTick != mTicks) mSaveTick = mTicks, mSaveUntil = Clock::now() + kSaveWait; // shared by a tick's files
+    auto result = rec->finish(reason, mSaveUntil);
+    if (result) {
+        done(*rec, *result);
+        return result;
+    }
+    getSelf().getLogger().info(
+        "{}: still being written, {} MiB to go",
+        rec->path().filename().string(),
+        (rec->queued() + (1u << 20) - 1) >> 20
+    );
+    mSaving.push_back({rec, std::move(done)});
+    return std::nullopt;
+}
+
+void BeousMod::finishSaves(bool wait) {
+    for (auto it = mSaving.begin(); it != mSaving.end();) {
+        auto result = wait ? std::optional(it->rec->finish({})) : it->rec->finish({}, Clock::time_point{});
+        if (!result) {
+            ++it;
+            continue;
+        }
+        auto saving = std::move(*it);
+        it          = mSaving.erase(it);
+        saving.done(*saving.rec, *result);
     }
 }
 

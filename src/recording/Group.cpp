@@ -286,13 +286,10 @@ bool BeousMod::carryOver(Session& s) {
         rec->packet(now, bytes);
         ++added;
     }
-    if (!notePart(s, s.part - 1, *old, old->finish({})))
-        getSelf().getLogger().info("{}: cameras stay; continuing as part {}", s.name, s.part);
-    else getSelf().getLogger().info(
-        "{}: part {} saved: {}. Cameras stay; continuing as part {} ({} entities, {} terrain chunks to carry over)",
+    savePart(s, s.part - 1, old, {});
+    getSelf().getLogger().info(
+        "{}: cameras stay; continuing as part {} ({} entities, {} terrain chunks to carry over)",
         s.name,
-        s.part - 1,
-        old->path().filename().string(),
         s.part,
         added,
         chunks.size()

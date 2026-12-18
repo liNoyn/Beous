@@ -26,6 +26,15 @@ namespace beous {
 // to whoever installs Beous).
 inline std::atomic<std::uint64_t> gMaxQueueBytes{0}; // bytes waiting for the writer thread
 inline std::atomic<std::uint64_t> gMaxFileBytes{0};
+// Config maxTotalQueueMiB: the same for all recordings together (0: no limit), and what is waiting now.
+inline std::atomic<std::uint64_t> gMaxTotalQueueBytes{0};
+inline std::atomic<std::uint64_t> gTotalQueued{0};
+inline std::atomic<int>           gRecordings{0};
+
+// Record times are 32-bit milliseconds (49.7 days). grid and cam sessions start a new part after kMaxPart; a file
+// that cannot be split (a follow recording) ends a day later.
+constexpr auto kMaxPart = std::chrono::hours(45 * 24);
+constexpr auto kMaxFile = kMaxPart + std::chrono::hours(24);
 
 // ------------------------------------------------------------------ one .brec file, written by its own thread
 
@@ -37,7 +46,7 @@ struct SaveResult {
         failed    // writing failed: the end of the file is missing or damaged
     };
     Kind          kind = Kind::complete;
-    std::string   reason;        // cut: queue-full, size-limit, disk-low. failed: write-failed
+    std::string   reason;        // cut: queue-full, memory-limit, size-limit, time-limit, disk-low. failed: write-failed
     std::string   stage;         // failed: record, flush, end, close
     std::uint64_t unwritten = 0; // records known not to be in the file
     std::uint64_t flushed   = 0; // bytes known to have been handed to the system
@@ -76,29 +85,37 @@ public:
         }
         mWritten = mFlushed = head.size();
         mThread  = std::thread([this] { run(); });
+        ++gRecordings;
     }
-    ~Recording() { finish({}); }
+    ~Recording() {
+        close({});
+        if (mThread.joinable()) mThread.join();
+        --gRecordings;
+    }
 
     void packet(Clock::time_point at, std::string_view data) { push(1, at, data); }
     void event(Clock::time_point at, nlohmann::json const& e) { push(2, at, e.dump()); }
 
     // Writes END after everything queued and closes the file. With a reason (only "disk-low"), what is still queued
     // is dropped and END says why the file ended ("limit"); the file is still a complete prefix of the stream.
-    // Returns how it went; called again, the same result.
+    // Returns how it went once the file is closed; called again, the same result.
     SaveResult finish(std::string const& reason) {
-        {
-            std::unique_lock lock(mMutex);
-            if (mClosing) {
-                mCv.wait(lock, [this] { return mClosed; });
-                return result();
-            }
-            mClosing = true;
-            if (mLimit.empty() && mStop.empty()) mLimit = reason;
-        }
-        mCv.notify_all();
-        if (mThread.joinable()) mThread.join();
-        std::lock_guard lock(mMutex);
+        close(reason);
+        std::unique_lock lock(mMutex);
+        mCv.wait(lock, [this] { return mClosed; });
         return result();
+    }
+    // The same, but waits no longer than `until`: nothing when the file is still being written then. The writer
+    // thread goes on; ask again later.
+    [[nodiscard]] std::optional<SaveResult> finish(std::string const& reason, Clock::time_point until) {
+        close(reason);
+        std::unique_lock lock(mMutex);
+        if (!mCv.wait_until(lock, until, [this] { return mClosed; })) return std::nullopt;
+        return result();
+    }
+    [[nodiscard]] std::size_t queued() {
+        std::lock_guard lock(mMutex);
+        return mQueued;
     }
     // Once, when the file ended by itself (a limit, a write error) while the recording was still going on.
     [[nodiscard]] std::optional<SaveResult> endedEarly() {
@@ -131,6 +148,30 @@ public:
     }
 
 private:
+    void close(std::string const& reason) {
+        {
+            std::lock_guard lock(mMutex);
+            if (mClosing) return;
+            mClosing = true;
+            if (mLimit.empty() && mStop.empty()) mLimit = reason;
+        }
+        mCv.notify_all();
+    }
+    // Why a record of `size` bytes cannot be taken any more, or null (mMutex held).
+    [[nodiscard]] char const* full(std::size_t size, long long ms) const {
+        if (auto max = gMaxQueueBytes.load(); max && mQueued + size > max) return "queue-full";
+        // All recordings together: the ones holding at least an equal share end, so one slow file does not take the
+        // others with it.
+        if (auto max = gMaxTotalQueueBytes.load(); max && gTotalQueued.load() + size > max
+            && mQueued + size >= max / static_cast<std::uint64_t>(std::max(1, gRecordings.load())))
+            return "memory-limit";
+        if (ms >= std::chrono::duration_cast<std::chrono::milliseconds>(kMaxFile).count()) return "time-limit";
+        return nullptr;
+    }
+    void drop(std::size_t bytes) { // from the queue (mMutex held)
+        mQueued      -= bytes;
+        gTotalQueued -= bytes;
+    }
     [[nodiscard]] SaveResult result() const { // mMutex held
         SaveResult r;
         if (!mStop.empty()) r.kind = SaveResult::Kind::failed, r.reason = mStop, r.stage = mStage;
@@ -149,15 +190,15 @@ private:
     void push(std::uint8_t type, Clock::time_point at, std::string_view data) {
         std::lock_guard lock(mMutex);
         if (mClosing) return;
-        auto maxQueue = gMaxQueueBytes.load();
-        if (!mStop.empty() || !mLimit.empty() || (maxQueue && mQueued + data.size() + 9 > maxQueue)) {
+        auto ms  = std::chrono::duration_cast<std::chrono::milliseconds>(at - mOrigin).count();
+        auto why = full(data.size() + 9, ms);
+        if (!mStop.empty() || !mLimit.empty() || why) {
             // The file ends here: nothing after this packet is written, so it stays a complete prefix of the stream.
-            if (mStop.empty() && mLimit.empty()) mLimit = "queue-full";
+            if (mStop.empty() && mLimit.empty()) mLimit = why;
             ++mUnwritten;
             mCv.notify_all();
             return;
         }
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(at - mOrigin).count();
         // No record time may go backwards ("gapOrder": "sequence-v1"); packets and input come from different threads.
         auto t = std::max(static_cast<std::uint32_t>(std::clamp<long long>(ms, 0, 0xffffffffLL)), mLastMs);
         mLastMs = t;
@@ -167,7 +208,8 @@ private:
         putBE32(rec, t);
         putBE32(rec, static_cast<std::uint32_t>(data.size()));
         rec.append(data);
-        mQueued += rec.size();
+        mQueued      += rec.size();
+        gTotalQueued += rec.size();
         mQueue.push_back(std::move(rec));
         mCv.notify_all();
     }
@@ -207,7 +249,7 @@ private:
             dirty = true;
             auto rec = std::move(mQueue.front());
             mQueue.pop_front();
-            mQueued -= rec.size();
+            drop(rec.size());
             lock.unlock();
             mOut.write(rec.data(), static_cast<std::streamsize>(rec.size()));
             bool failed = !mOut;
@@ -222,7 +264,7 @@ private:
         }
         mUnwritten += mQueue.size();
         mQueue.clear();
-        mQueued = 0;
+        drop(mQueued);
         nlohmann::json end{{"offered", mOffered}, {"dropped", 0}};
         if (!mStop.empty()) end["stop"] = mStop;
         else if (!mLimit.empty()) end["limit"] = mLimit;
@@ -247,7 +289,7 @@ private:
         if (flushed) mFlushed = mWritten += rec.size();
         mClosed = true;
         mCv.notify_all();
-        // A stop by a limit leaves the thread here; finish() still joins it.
+        // A stop by a limit leaves the thread here; the destructor joins it.
         mCv.wait(lock, [this] { return mClosing; });
     }
 

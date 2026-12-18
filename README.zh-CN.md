@@ -9,7 +9,7 @@
   <a href="README.md">English</a> &nbsp;·&nbsp; <a href="README.ja.md">日本語</a>
 </p>
 
-**版本 0.1.3** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**版本 0.2.0** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 在 Bedrock Dedicated Server（BDS）内部录制回放的 [LeviLamina](https://github.com/LiteLDev/LeviLamina) 服务端模组。
 
@@ -105,7 +105,7 @@ mods/
 `mods/Beous/config.json`：
 
 ```json
-{"server": "s1", "dir": "records", "rotateMinutes": 0, "maxFileMiB": 0, "maxQueueMiB": 0, "minFreeMiB": 2048, "maxCameras": 16}
+{"server": "s1", "dir": "records", "rotateMinutes": 0, "maxFileMiB": 0, "maxQueueMiB": 0, "maxTotalQueueMiB": 1024, "minFreeMiB": 2048, "maxCameras": 16}
 ```
 
 | 键 | 含义 |
@@ -115,9 +115,11 @@ mods/
 | `rotateMinutes` | 分段间隔（分钟，0 = 不分段） |
 | `maxFileMiB` | 单个文件上限（0 = 无限制），达到上限的 90% 时分段。由于每段开头都包含全部地形，大区域会自动提高上限 |
 | `maxQueueMiB` | 每个文件中等待写入的数据包可用内存（0 = 无限制）。写满后结束当前文件并开始下一段 |
+| `maxTotalQueueMiB` | 所有录制合计的同类上限（默认 1024，0 = 无限制）。写满后结束等待数据最多的文件；`grid`、`cam` 开始下一段，跟随录制则停止 |
 | `minFreeMiB` | 可用磁盘空间低于该值时停止所有录制 |
 | `maxCameras` | 所有录制合计的摄像机数量上限 |
 | `everyoneCanUse` | 允许所有玩家使用 `/beous`（默认 false） |
+| `recover` | 启动时为因崩溃而中断的录像生成可用的副本（默认 true） |
 | `squareMargin` | 为使边缘区块生成完整而在摄像机范围外额外加载的区块数（默认 6；调小会导致边缘不被发送） |
 | `radiusExtra` | 摄像机在范围边长一半之外额外请求的视距（默认 1） |
 | `innerMargin` | `grid` 摄像机与相邻摄像机相接一侧的余量（默认同 `squareMargin`） |
@@ -128,6 +130,8 @@ mods/
 - **BREC1** 按时间戳保存 BDS 发送的数据包（包头与包体原样）以及被录制玩家自身的输入。
 - 默认情况下，`grid`、`cam` 录制从开始到停止为一个文件。可用 `rotateMinutes`、`maxFileMiB`、`maxQueueMiB` 分段或限制大小。每一段都是从游戏开始起的完整录像。
 - 进行中的 `grid`、`cam` 录制在服务器重启或崩溃后会作为下一段继续。
+- 崩溃约丢失最后一秒。下次启动时，会把没有结尾的文件复制到最后一条完整记录为止，生成 `<文件名>-recovered.brec`；原文件不会改动。副本需要相应的可用磁盘空间，每个文件只处理一次。
+- 记录时间最长 49.7 天。`grid`、`cam` 满 45 天会自动开始下一段，跟随录制满 46 天结束。
 - 文件至少每秒写出一次，转换器可以边录边读。
 - `/beous convert` 会为监视 records 文件夹的转换器写入请求文件 `<records>/.convert/requests/<ms>-<hex>.json`。
 
@@ -158,7 +162,8 @@ mods/
 | 录像缺少区块 | 每段开始两分钟后日志会发出警告。请不要调小 `squareMargin` |
 | `/beous list` 中出现 `too small` | BDS 给出的视距小于请求值。请使用更小的单元 |
 | 显示 “NOT saved completely” | 写入磁盘失败，文件末尾可能已损坏。请检查磁盘及其可用空间。`grid`、`cam` 会在 10 秒后重新录制，若持续失败则逐渐延长间隔（最长 5 分钟）；跟随录制会停止，直到该玩家重新加入 |
-| 显示 “cut short” | 达到上限（`maxQueueMiB`、`maxFileMiB`）或磁盘空间不足。文件到该处为止是完整的 |
+| 显示 “cut short” | 达到上限（`maxQueueMiB`、`maxTotalQueueMiB`、`maxFileMiB`、46 天）或磁盘空间不足。文件到该处为止是完整的 |
+| 显示 “still being written” | 录制已停止，但磁盘写入尚未完成。保存完成后日志会有提示 |
 | 设置不生效 | 日志会列出 `config.json` 中无法使用的值以及实际使用的值 |
 | 录制自行停止 | 可用磁盘空间低于 `minFreeMiB` |
 | 其他问题 | `logs/latest.log` 中有 `Beous` 的记录，反馈问题时请附上 |

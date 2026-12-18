@@ -3,6 +3,7 @@
 #include "mod/BeousMod.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -14,7 +15,7 @@
 namespace beous {
 
 constexpr int kMaxMiB     = 1 << 30;        // 1 PiB
-constexpr int kMaxMinutes = 45 * 24 * 60;   // record times are 32-bit milliseconds (49.7 days)
+constexpr int kMaxMinutes = std::chrono::duration_cast<std::chrono::minutes>(kMaxPart).count();
 
 void BeousMod::readConfig() {
     auto file = getSelf().getModDir() / "config.json";
@@ -24,6 +25,7 @@ void BeousMod::readConfig() {
         {"rotateMinutes", 0        },
         {"maxFileMiB",    0        },
         {"maxQueueMiB",   0        },
+        {"maxTotalQueueMiB", 1024  },
         {"minFreeMiB",    2048     },
         {"maxCameras",    16       }
     };
@@ -69,8 +71,8 @@ void BeousMod::readConfig() {
         return use;
     };
     // 0: no limit. Anything else is at least 64 MiB.
-    auto limit = [&](char const* key) {
-        int v = number(key, 0, 0, kMaxMiB);
+    auto limit = [&](char const* key, int fallback = 0) {
+        int v = number(key, fallback, 0, kMaxMiB);
         if (v == 0 || v >= 64) return v;
         log.warn("config.json: \"{}\" is {}, less than 64; using 64", key, v);
         return 64;
@@ -90,6 +92,10 @@ void BeousMod::readConfig() {
     mInnerMargin   = number("innerMargin", -1, -1, 12);
     gMaxFileBytes  = static_cast<std::uint64_t>(mMaxFileMiB) << 20;
     gMaxQueueBytes = static_cast<std::uint64_t>(mMaxQueueMiB) << 20;
+    // On by default, unlike the others: a disk that stops writing would otherwise take the server's memory. A
+    // 129x129 camera had 8 MiB waiting at most, its whole terrain is 400 MiB (2026-12-18).
+    gMaxTotalQueueBytes = static_cast<std::uint64_t>(limit("maxTotalQueueMiB", 1024)) << 20;
+    mRecover       = flag("recover", true);
     mEveryone      = flag("everyoneCanUse", false);
     if (mFillTest) log.warn("fillTest: filling terrain without counting the client's own replies (testing only)");
     auto dir = text("dir", "records");

@@ -48,6 +48,7 @@ void BeousMod::onTick() {
         mTickTime = mLastTick == Clock::time_point{} ? Clock::duration{} : now - mLastTick;
         mLastTick = now;
     }
+    if (!mSaving.empty()) finishSaves();
     startPendingCams();
     tickCams();
     runCarry();
@@ -139,14 +140,20 @@ bool BeousMod::enable() {
         onTick(); // also with nothing recorded: sessions are restored and parts rotated here
     });
     mStopping = bus.emplaceListener<ll::event::ServerStoppingEvent>([this](ll::event::ServerStoppingEvent&) {
+        mRecovery.stop();
         stopAll({});
     });
     registerCommand();
+    if (mRecover) mRecovery.start(mDir, static_cast<std::uint64_t>(mMinFreeMiB) << 20, [this](bool problem, std::string const& m) {
+        if (problem) getSelf().getLogger().warn("{}", m);
+        else getSelf().getLogger().info("{}", m);
+    });
     getSelf().getLogger().info("Running as server {}. Recordings go to: {}", mServer, mDir.string());
     return true;
 }
 
 bool BeousMod::disable() {
+    mRecovery.stop();
     stopAll({}); // after this every hook sees active() == false and passes straight through
     // Like TpsMspt and InvLink: only drop the listeners. Removing them from the EventBus (or unhooking) while the
     // server stops destroyed the tick event's hook during a tick and crashed BDS (2026-11-14).

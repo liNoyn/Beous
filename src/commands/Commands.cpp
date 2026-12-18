@@ -127,6 +127,7 @@ struct Commands {
                     cw = std::max(cw, c.x1 - c.x0 + 1), ch = std::max(ch, c.z1 - c.z0 + 1),
                     radius = std::max(radius, mod.cameraRadius(c.win.half()));
                 auto& slot = mod.mSessions[lower(p.name)] = s;
+                slot.id    = ++mod.mSessionSeq;
                 mod.startCameras(slot);
                 mod.saveSessions();
                 output.success(
@@ -180,6 +181,7 @@ struct Commands {
                 int cx = static_cast<int>(std::floor(p.x)) >> 4, cz = static_cast<int>(std::floor(p.z)) >> 4;
                 s.area = AreaBounds{s.dim, cx - s.radius, cz - s.radius, cx + s.radius, cz + s.radius};
                 auto& slot = mod.mSessions[lower(p.name)] = s;
+                slot.id    = ++mod.mSessionSeq;
                 mod.startCameras(slot);
                 mod.saveSessions();
                 output.success(
@@ -224,11 +226,13 @@ struct Commands {
                         ++it;
                         continue;
                     }
-                    auto  result = mod.stopCameras(it->second, {});
-                    auto& s      = it->second;
-                    if (result && !result->complete()) output.error("{}: last part {}", s.name, result->text());
+                    auto  end = mod.stopCameras(it->second, {});
+                    auto& s   = it->second;
+                    if (end.result && !end.result->complete()) output.error("{}: last part {}", s.name, end.result->text());
                     if (s.failed) output.error("{}: {} files could not be saved completely (see the log)", s.name, s.failed);
-                    if (s.files.empty()) output.error("{}: stopped, nothing was saved", s.name);
+                    if (end.file && !end.result)
+                        output.success("{}: stopped, the last file is still being written (the log says when it is saved)", s.name);
+                    else if (s.files.empty()) output.error("{}: stopped, nothing was saved", s.name);
                     else output.success("{}: recording saved ({} files)", s.name, s.files.size());
                     it = mod.mSessions.erase(it);
                     ++done;
@@ -254,13 +258,15 @@ struct Commands {
                     mod.updateActive();
                 }
                 for (auto& rec : follows) {
-                    auto result = rec->finish({});
                     auto file   = rec->path().filename().string();
-                    if (result.complete()) output.success("Follow recording saved: {}", file);
-                    else {
-                        output.error("Follow recording {}: {}", result.text(), file);
-                        mod.getSelf().getLogger().error("{}: recording {}: {}", rec->player(), result.text(), file);
-                    }
+                    auto result = mod.save(rec, {}, [&mod, file](Recording& r, SaveResult const& res) {
+                        auto& log = mod.getSelf().getLogger();
+                        if (res.complete()) log.info("{}: recording saved: {}", r.player(), file);
+                        else log.error("{}: recording {}: {}", r.player(), res.text(), file);
+                    });
+                    if (!result) output.success("Follow recording stopped, still being written: {}", file);
+                    else if (result->complete()) output.success("Follow recording saved: {}", file);
+                    else output.error("Follow recording {}: {}", result->text(), file);
                     ++done;
                 }
                 if (!done) output.error("{} is not being recorded", p.name);

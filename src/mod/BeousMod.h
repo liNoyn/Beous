@@ -6,6 +6,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -31,6 +32,7 @@
 #include "mod/Common.h"
 #include "recording/Connection.h"
 #include "recording/Recording.h"
+#include "recording/Recovery.h"
 #include "recording/TerrainFill.h"
 
 namespace beous {
@@ -78,7 +80,7 @@ private:
     void onConnect(NetworkIdentifier const& id, std::string const& name, std::uint64_t rid);
     void updateActive(); // mMutex held
     std::shared_ptr<Recording> start(std::string const& name, Pending& pending, Group const* group = nullptr);
-    void stopAll(std::string const& reason);
+    void stopAll(std::string const& reason, bool wait = true); // wait: until every file is written
     void onTick();
     bool captureArea(std::uint64_t key, int pid, std::string const& data, Clock::time_point now);
     bool groupAccept(Conn& c, std::uint64_t key, int pid, std::string const& data, Clock::time_point now);
@@ -89,6 +91,8 @@ private:
     ll::mod::NativeMod&                     mSelf;
     std::string                             mServer = "bds";
     bool                                    mFillTest = false;
+    bool                                    mRecover  = true; // config "recover"
+    Recovery                                mRecovery;
     bool                                    mEveryone = false; // config "everyoneCanUse": /beous for every player, not only OPs
     std::filesystem::path                   mDir;
     std::mutex                              mMutex;
@@ -140,6 +144,7 @@ public:
         Clock::time_point     restarted{};
     };
     struct Session {
+        std::uint64_t            id = 0; // of this start of it: a stopped and restarted session is another one
         std::string              name, kind, title; // kind: "grid" or "cam"
         int                      dim = 0;
         AreaBounds               area{0, 0, 0, 0, 0};
@@ -166,10 +171,28 @@ private:
     int                            mMargin = 6, mRadiusExtra = 1, mInnerMargin = -1;
     std::string cameraName(Session const& s, int index) const;
     void        startCameras(Session& s);
-    // The result of the part's file; none if there was no file.
-    std::optional<SaveResult> stopCameras(Session& s, std::string const& reason);
-    // Counts a finished part, and logs it unless it is complete (then the caller does).
-    bool        notePart(Session& s, int part, Recording& rec, SaveResult const& result);
+    // What became of a part's file.
+    struct PartEnd {
+        bool                      file = false; // there was one
+        std::optional<SaveResult> result;       // none yet: still being written (see save)
+    };
+    PartEnd     stopCameras(Session& s, std::string const& reason);
+    PartEnd     savePart(Session& s, int part, std::shared_ptr<Recording> const& rec, std::string const& reason);
+    // Ends a recording without holding the server: waits for its file a few milliseconds a tick at most (nearly
+    // always enough), else finishSaves calls `done` in a later tick.
+    using Saved = std::function<void(Recording&, SaveResult const&)>;
+    std::optional<SaveResult> save(std::shared_ptr<Recording> const& rec, std::string const& reason, Saved done);
+    void                      finishSaves(bool wait = false);
+    struct Saving {
+        std::shared_ptr<Recording> rec;
+        Saved                      done;
+    };
+    std::vector<Saving>    mSaving; // main thread only
+    std::uint64_t          mSaveTick = ~0ull;
+    Clock::time_point      mSaveUntil{};
+    static constexpr auto  kSaveWait = std::chrono::milliseconds(15);
+    std::uint64_t          mSessionSeq = 0;
+    Clock::time_point      mWarnedQueue{};
     bool        carryOver(Session& s);
     void        saveSessions();
     void        loadSessions();

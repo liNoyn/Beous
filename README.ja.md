@@ -9,7 +9,7 @@
   <a href="README.md">English</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**バージョン 0.1.3** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**バージョン 0.2.0** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 Bedrock Dedicated Server（BDS）の中でリプレイを録画する、[LeviLamina](https://github.com/LiteLDev/LeviLamina) のサーバー MOD です。
 
@@ -105,7 +105,7 @@ OP とコンソール用です。`everyoneCanUse` を有効にすると全員が
 `mods/Beous/config.json`:
 
 ```json
-{"server": "s1", "dir": "records", "rotateMinutes": 0, "maxFileMiB": 0, "maxQueueMiB": 0, "minFreeMiB": 2048, "maxCameras": 16}
+{"server": "s1", "dir": "records", "rotateMinutes": 0, "maxFileMiB": 0, "maxQueueMiB": 0, "maxTotalQueueMiB": 1024, "minFreeMiB": 2048, "maxCameras": 16}
 ```
 
 | キー | 意味 |
@@ -115,9 +115,11 @@ OP とコンソール用です。`everyoneCanUse` を有効にすると全員が
 | `rotateMinutes` | ファイルを区切る間隔（分、0 = 区切らない） |
 | `maxFileMiB` | 1 ファイルの上限（0 = なし）。上限の 9 割で区切ります。どの区切りも最初に地形を全部持つため、範囲が広いときは自動で上限が上がります |
 | `maxQueueMiB` | 書き込み待ちのパケットに使うメモリの上限（1 ファイルごと、0 = なし）。あふれるとファイルを終えて、次の区切りに移ります |
+| `maxTotalQueueMiB` | 同じ上限を、全録画の合計で決めます（既定 1024、0 = なし）。あふれると、書き込み待ちの多いファイルを終えます。`grid`・`cam` は次の区切りに移り、追従録画は止まります |
 | `minFreeMiB` | 空き容量がこれを下回ると、すべての録画を止めます |
 | `maxCameras` | 全録画で使えるカメラの台数の上限 |
 | `everyoneCanUse` | 全員に `/beous` を許可します（既定 false） |
+| `recover` | クラッシュで途切れた録画から、使える写しを起動時に作ります（既定 true） |
 | `squareMargin` | 端のチャンクを完成させるために、カメラの四角の周りを余分に読むチャンク数（既定 6。減らすと端が送られません） |
 | `radiusExtra` | カメラが、四角の一辺の半分より余分に要求する描画距離（既定 1） |
 | `innerMargin` | `grid` のカメラで、隣のカメラに接する側の余白（既定は `squareMargin`） |
@@ -128,6 +130,8 @@ OP とコンソール用です。`everyoneCanUse` を有効にすると全員が
 - **BREC1** には、BDS が送ったパケット（ヘッダーと本体をそのまま）と、録画対象プレイヤーの入力が、時刻付きで入ります。
 - 既定では、`grid`・`cam` の録画は開始から停止まで 1 ファイルです。`rotateMinutes`、`maxFileMiB`、`maxQueueMiB` で区切りや上限を設定できます。どの区切りも、ゲーム開始から始まる完全な録画です。
 - 実行中の `grid`・`cam` の録画は、サーバーの再起動やクラッシュの後、次の区切りとして再開します。
+- クラッシュで失うのは、最後の約 1 秒です。次の起動時に、終わりのないファイルを使える所まで写し、`<ファイル名>-recovered.brec` を作ります。元のファイルは変えません。写しの分の空き容量が必要で、1 ファイルにつき 1 回だけ行います。
+- 記録できる時刻は 49.7 日までです。`grid`・`cam` は 45 日で自動的に次の区切りへ移り、追従録画は 46 日で終わります。
 - ファイルは 1 秒に 1 回以上書き出すので、録画中のファイルを変換器が追いかけて読めます。
 - `/beous convert` は、records フォルダーを監視する変換器向けに、依頼ファイル `<records>/.convert/requests/<ms>-<hex>.json` を書きます。
 
@@ -158,7 +162,8 @@ OP とコンソール用です。`everyoneCanUse` を有効にすると全員が
 | 録画にチャンクが足りない | 区切りの開始 2 分後にログで警告します。`squareMargin` を減らさないでください |
 | `/beous list` に `too small` と出る | BDS が要求より小さい描画距離しか許していません。区画を小さくしてください |
 | 「NOT saved completely」と出る | ディスクへの書き込みに失敗しました。ファイルの終わりが壊れている可能性があります。ドライブと空き容量を確認してください。`grid`・`cam` は 10 秒後に録り直し、失敗が続くと間隔を空けます（最大 5 分）。追従録画は、その人が入り直すまで止まります |
-| 「cut short」と出る | 上限（`maxQueueMiB`、`maxFileMiB`）に達したか、空き容量が足りなくなりました。ファイルはそこまでの内容で完結しています |
+| 「cut short」と出る | 上限（`maxQueueMiB`、`maxTotalQueueMiB`、`maxFileMiB`、46 日）に達したか、空き容量が足りなくなりました。ファイルはそこまでの内容で完結しています |
+| 「still being written」と出る | 録画は止まりましたが、ディスクへの書き込みが追いついていません。保存が終わるとログに出ます |
 | 設定が効かない | 使えなかった `config.json` の値と、代わりに使った値がログに出ます |
 | 録画が勝手に止まった | 空き容量が `minFreeMiB` を下回りました |
 | そのほか | `logs/latest.log` に `Beous` の記録があります。不具合の報告に添付してください |

@@ -9,7 +9,7 @@
   <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**Version 0.1.3** · **Author: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**Version 0.2.0** · **Author: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 A [LeviLamina](https://github.com/LiteLDev/LeviLamina) server mod that records replays inside a Bedrock Dedicated Server (BDS).
 
@@ -105,7 +105,7 @@ Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record i
 `mods/Beous/config.json`:
 
 ```json
-{"server": "s1", "dir": "records", "rotateMinutes": 0, "maxFileMiB": 0, "maxQueueMiB": 0, "minFreeMiB": 2048, "maxCameras": 16}
+{"server": "s1", "dir": "records", "rotateMinutes": 0, "maxFileMiB": 0, "maxQueueMiB": 0, "maxTotalQueueMiB": 1024, "minFreeMiB": 2048, "maxCameras": 16}
 ```
 
 | Key | Meaning |
@@ -115,9 +115,11 @@ Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record i
 | `rotateMinutes` | Split interval in minutes (0: never) |
 | `maxFileMiB` | Size limit per file (0: none); the file is split at 90% of it. A large area gets a higher limit on its own, since each part starts with the whole terrain |
 | `maxQueueMiB` | Memory for packets waiting to be written, per file (0: none). When full, the file ends and a new part starts |
+| `maxTotalQueueMiB` | The same for all recordings together (default 1024, 0: none). When full, the files with the most waiting end; `grid` and `cam` start a new part, a follow recording stops |
 | `minFreeMiB` | Free disk space below which all recordings stop |
 | `maxCameras` | Maximum number of cameras across all recordings |
 | `everyoneCanUse` | Let every player use `/beous` (default false) |
+| `recover` | At startup, make a usable copy of recordings that a crash cut off (default true) |
 | `squareMargin` | Chunks loaded around a camera's square so its border chunks are finished (default 6; less leaves the edge unsent) |
 | `radiusExtra` | View distance a camera asks for beyond half its square's side (default 1) |
 | `innerMargin` | Margin on the sides of a `grid` camera that face another camera (default: `squareMargin`) |
@@ -128,6 +130,8 @@ Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record i
 - **BREC1** holds the packets BDS sent (packet header and body, unchanged) and the recorded player's own input, each with a timestamp.
 - By default a `grid` or `cam` session is one file from start to stop. Set `rotateMinutes`, `maxFileMiB` or `maxQueueMiB` to split or cap it. Each part is a complete recording from game start.
 - Running `grid` and `cam` recordings resume after a server restart or crash, as the next part.
+- A crash loses about the last second. At the next start, a file without its end is copied up to its last whole record as `<file>-recovered.brec`; the original is not changed. This needs free disk space for the copy, and is done once per file.
+- Record times hold 49.7 days. After 45 days, `grid` and `cam` start a new part by themselves; a follow recording ends after 46 days.
 - Files are flushed at least once a second, so a converter can follow a recording while it grows.
 - `/beous convert` writes a request file, `<records>/.convert/requests/<ms>-<hex>.json`, for a converter watching the records folder.
 
@@ -158,7 +162,8 @@ Measured on a local BDS:
 | Chunks are missing from the recording | The log warns two minutes into each part. Do not lower `squareMargin` |
 | "too small" in `/beous list` | BDS granted a smaller view distance than asked. Use smaller cells |
 | "NOT saved completely" | Writing to the disk failed. The file may be damaged at the end; check the drive and its free space. `grid` and `cam` try again after 10 s, then less and less often (5 min at most); a follow recording stops until the player joins again |
-| "cut short" | A limit was reached (`maxQueueMiB`, `maxFileMiB`) or the disk ran low. The file is whole up to that point |
+| "cut short" | A limit was reached (`maxQueueMiB`, `maxTotalQueueMiB`, `maxFileMiB`, 46 days) or the disk ran low. The file is whole up to that point |
+| "still being written" | The recording has stopped, but the disk has not caught up yet. The log says when the file is saved |
 | A setting has no effect | The log names every `config.json` value it could not use and what it used instead |
 | Recordings stopped on their own | Free disk space fell below `minFreeMiB` |
 | Something else | `logs/latest.log` has entries from `Beous`. Attach them when reporting a bug |

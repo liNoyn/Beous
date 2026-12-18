@@ -208,7 +208,7 @@ void BeousMod::startCameras(Session& s) {
 }
 
 // Ends the current part: the recording is saved and the cameras leave.
-std::optional<SaveResult> BeousMod::stopCameras(Session& s, std::string const& reason) {
+BeousMod::PartEnd BeousMod::stopCameras(Session& s, std::string const& reason) {
     std::shared_ptr<Recording> rec;
     std::vector<std::string>   cams;
     if (s.group) { // cameras of this part that have not logged in yet never will
@@ -218,7 +218,7 @@ std::optional<SaveResult> BeousMod::stopCameras(Session& s, std::string const& r
     }
     {
         std::lock_guard lock(mMutex);
-        if (!s.group) return std::nullopt;
+        if (!s.group) return {};
         rec  = s.group->rec;
         cams = s.group->cams;
         for (auto& cam : cams) {
@@ -237,29 +237,29 @@ std::optional<SaveResult> BeousMod::stopCameras(Session& s, std::string const& r
         mGroups.erase(lower(s.name));
         updateActive();
     }
-    std::optional<SaveResult> result;
-    if (rec) {
-        result = rec->finish(reason);
-        if (notePart(s, s.part, *rec, *result))
-            getSelf().getLogger().info("{}: part {} saved: {}", s.name, s.part, rec->path().filename().string());
-    }
+    PartEnd end;
+    if (rec) end = savePart(s, s.part, rec, reason);
     if (auto level = ll::service::getLevel())
         for (auto& cam : cams)
             if (auto* pl = level->getPlayer(cam)) pl->disconnect("Recording finished");
     s.group.reset();
-    return result;
+    return end;
 }
 
-bool BeousMod::notePart(Session& s, int part, Recording& rec, SaveResult const& result) {
-    auto file = rec.path().filename().string();
-    if (result.failed()) {
-        ++s.failed;
-        getSelf().getLogger().error("{}: part {} {}: {}", s.name, part, result.text(), file);
-        return false;
-    }
-    s.files.push_back(file);
-    if (!result.complete()) getSelf().getLogger().warn("{}: part {} {}: {}", s.name, part, result.text(), file);
-    return result.complete();
+// Ends a part's file, counts it and logs how it went, now or when it is written.
+BeousMod::PartEnd BeousMod::savePart(Session& s, int part, std::shared_ptr<Recording> const& rec, std::string const& reason) {
+    auto done = [this, id = s.id, name = s.name, part](Recording& r, SaveResult const& result) {
+        auto  file = r.path().filename().string();
+        auto& log  = getSelf().getLogger();
+        if (result.failed()) log.error("{}: part {} {}: {}", name, part, result.text(), file);
+        else if (!result.complete()) log.warn("{}: part {} {}: {}", name, part, result.text(), file);
+        else log.info("{}: part {} saved: {}", name, part, file);
+        auto it = mSessions.find(lower(name));
+        if (it == mSessions.end() || it->second.id != id) return; // stopped since
+        if (result.failed()) ++it->second.failed;
+        else it->second.files.push_back(file);
+    };
+    return {true, save(rec, reason, done)};
 }
 
 // First tick: sessions that were running when the server stopped start again (unless started anew meanwhile).
@@ -268,6 +268,7 @@ void BeousMod::restoreSessions() {
         if (mSessions.contains(lower(s.name))) continue;
         getSelf().getLogger().info("{}: resuming recording after the server restart", s.name);
         auto& slot = mSessions[lower(s.name)] = s;
+        slot.id    = ++mSessionSeq;
         startCameras(slot);
     }
     mToRestore.clear();
@@ -352,7 +353,7 @@ void BeousMod::tickSessions() {
         for (auto& [k, s] : mSessions) stopCameras(s, "disk-low");
         mSessions.clear();
         saveSessions();
-        stopAll("disk-low"); // follow recordings too
+        stopAll("disk-low", false); // follow recordings too
         return;
     }
     {
@@ -367,6 +368,10 @@ void BeousMod::tickSessions() {
                         result->text(),
                         c.recording->path().filename().string()
                     );
+    }
+    if (auto waiting = gTotalQueued.load(); waiting >= (64u << 20) && Clock::now() - mWarnedQueue >= std::chrono::minutes(1)) {
+        mWarnedQueue = Clock::now();
+        getSelf().getLogger().warn("The disk is slower than the recordings: {} MiB are waiting to be written", waiting >> 20);
     }
     for (auto& [k, s] : mSessions) {
         if (!s.group) { // waiting to start again (below)
@@ -389,9 +394,9 @@ void BeousMod::tickSessions() {
             // otherwise come and go every second.
             bool lasted = !startFailed && Clock::now() - s.partStarted >= std::chrono::minutes(1);
             if (rec) getSelf().getLogger().info("{}: splitting the recording (writing stopped)", s.name);
-            auto result = stopCameras(s, {});
+            auto end = stopCameras(s, {});
             if (!lasted) ++s.failures;
-            else s.failures = result && result->failed() ? 1 : 0;
+            else s.failures = end.result && end.result->failed() ? 1 : 0;
             if (s.failures) {
                 auto wait = std::min(10 << std::min(s.failures - 1, 5), 300);
                 s.retryAt = Clock::now() + std::chrono::seconds(wait);
@@ -402,7 +407,9 @@ void BeousMod::tickSessions() {
         }
         if (!rec) continue;
         restartLost(s);
-        bool old   = mRotateMinutes > 0 && rec->elapsedMs() >= static_cast<std::uint64_t>(mRotateMinutes) * 60000;
+        auto part  = mRotateMinutes > 0 ? std::chrono::milliseconds(std::chrono::minutes(mRotateMinutes))
+                                        : std::chrono::milliseconds(kMaxPart);
+        bool old   = rec->elapsedMs() >= static_cast<std::uint64_t>(part.count());
         bool large = rec->limit() && rec->written() >= rec->limit() / 10 * 9;
         bool lost = false, missing = false;
         {

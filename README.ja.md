@@ -1,8 +1,13 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/wordmark-dark.png">
+    <img src="assets/wordmark-light.png" width="280" alt="Beous for LeviLamina">
+  </picture>
+</p>
+
 <p align="left">
   <a href="README.md">English</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>
 </p>
-
-# Beous for LeviLamina
 
 **バージョン 0.1.2** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 

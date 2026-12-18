@@ -3,6 +3,7 @@ id = "github.com/liNoyn/Beous"
 version = "0.1.2"
 
 [info]
+logo = "https://raw.githubusercontent.com/liNoyn/Beous/refs/heads/main/assets/Beous.png"
 name = "Beous"
 description = "Record replays inside a Bedrock Dedicated Server with invisible virtual cameras. No proxy or client mod needed."
 tags = ["utility"]

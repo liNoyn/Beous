@@ -16,6 +16,10 @@ xmake
 The mod is written to `bin/Beous/`. CI ([Build](.github/workflows/build.yml)) runs the same build on every push and
 pull request and uploads `bin/Beous/` as an artifact.
 
+What needs no server (the recording format, limits, failing disks, recovery, schedules, storage limits) is tested by
+`xmake build beous-tests` and `xmake run beous-tests`. CI runs it too, and packages nothing when it fails. A fix there
+comes with a test that fails without it.
+
 Test on a local BDS with the LeviLamina version in `xmake.lua`. A change in behaviour comes with a description of
 how it was checked in the pull request (what was recorded, what was converted or inspected).
 
@@ -26,9 +30,10 @@ how it was checked in the pull request (what was recorded, what was converted or
 | `src/mod/` | The mod itself: `BeousMod.h` (its state), enabling and the tick (`Beous.cpp`), every hook into BDS (`Hooks.cpp`) |
 | `src/camera/` | Virtual cameras: their login, chunk windows, hiding them from players, and `/beous grid` and `cam` sessions |
 | `src/recording/` | Recording files, packets, connections, the live area, and several cameras feeding one recording |
-| `src/storage/` | `sessions.json` |
+| `src/storage/` | `sessions.json`, and the limits on what recordings may take |
 | `src/config/` | `config.json` |
 | `src/commands/` | `/beous` |
+| `tests/` | `beous-tests`: what can be tested without a server |
 
 ## Rules
 

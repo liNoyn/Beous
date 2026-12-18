@@ -96,6 +96,9 @@ mods/
 | `/beous stop <名称\|玩家\|all>` | 停止并保存 |
 | `/beous list` | 显示录像、摄像机和转换器状态 |
 | `/beous title <名称> <标题>` | 设置标题，含空格时请加引号 |
+| `/beous mark <名称> <文字>` | 标记当前时刻，写入录像以及录像旁的 `markers.jsonl`（时间、位置、文件、分段序号） |
+| `/beous status` | 显示刻时间及其中 Beous 所占部分、等待写入的内存、可用空间、最近的问题与下次重试时间、计划录制 |
+| `/beous storage` | 显示录像占用的空间，以及超出 `keepDays` 或 `maxRecordingsGiB` 的录像 |
 | `/beous convert [名称]` | 请求转换器转换最新的分段 |
 
 名称由字母、数字和 `_` 组成，最多 8 个字符。`grid` 和 `cam` 录制执行者所在的维度（控制台执行时为主世界）。
@@ -115,14 +118,29 @@ mods/
 | `rotateMinutes` | 分段间隔（分钟，0 = 不分段） |
 | `maxFileMiB` | 单个文件上限（0 = 无限制），达到上限的 90% 时分段。由于每段开头都包含全部地形，大区域会自动提高上限 |
 | `maxQueueMiB` | 每个文件中等待写入的数据包可用内存（0 = 无限制）。写满后结束当前文件并开始下一段 |
-| `maxTotalQueueMiB` | 所有录制合计的同类上限（默认 1024，0 = 无限制）。写满后结束等待数据最多的文件；`grid`、`cam` 开始下一段，跟随录制则停止 |
+| `maxTotalQueueMiB` | 所有录制合计可用于等待写入的数据包的内存（默认 1024，0 = 无限制）。按数据包本身计算，包括正在写入的，实际内存会略多。单个录制最多占用其中的 7/8，因此磁盘过慢的文件会在影响其他录制之前结束 |
 | `minFreeMiB` | 可用磁盘空间低于该值时停止所有录制 |
 | `maxCameras` | 所有录制合计的摄像机数量上限 |
 | `everyoneCanUse` | 允许所有玩家使用 `/beous`（默认 false） |
 | `recover` | 启动时为因崩溃而中断的录像生成可用的副本（默认 true） |
+| `recordChat` | 录制摄像机或玩家看到的聊天、`/say`、`/tell` 与加入消息（默认 true） |
+| `keepDays`、`maxRecordingsGiB` | 报告早于该天数的录像，以及超出该总量的最旧录像（0 = 关闭） |
+| `autoDelete` | 删除所报告的录像（默认 false）。24 小时内的、正被打开的、没有结尾的，以及旁边有 `<录像>.brec.keep` 文件的录像不会删除 |
+| `schedules` | 按时间自动开始和停止的录制，见下文 |
 | `squareMargin` | 为使边缘区块生成完整而在摄像机范围外额外加载的区块数（默认 6；调小会导致边缘不被发送） |
 | `radiusExtra` | 摄像机在范围边长一半之外额外请求的视距（默认 1） |
 | `innerMargin` | `grid` 摄像机与相邻摄像机相接一侧的余量（默认同 `squareMargin`） |
+
+### 计划录制
+
+```json
+"schedules": [
+  {"name": "night", "kind": "cam", "position": [120, 80, -340], "radius": 12, "days": ["fri", "sat"], "start": "22:00", "stop": "02:00"},
+  {"name": "town", "kind": "grid", "area": [-150, -250, 350, 250], "start": "18:00", "stop": "23:00", "stopWhenEmptyMinutes": 10}
+]
+```
+
+时间为服务器的本地时间。`stop` 早于 `start` 表示次日结束。`days` 为开始录制的星期，省略则为每天。`dimension` 为 0、1（下界）或 2（末地）。设置 `stopWhenEmptyMinutes` 后，无玩家达到该时长即停止录制，有人加入时重新开始。手动停止的计划录制在当天不会再开始，直到服务器重启。
 
 ## 录像文件
 
@@ -130,10 +148,14 @@ mods/
 - **BREC1** 按时间戳保存 BDS 发送的数据包（包头与包体原样）以及被录制玩家自身的输入。
 - 默认情况下，`grid`、`cam` 录制从开始到停止为一个文件。可用 `rotateMinutes`、`maxFileMiB`、`maxQueueMiB` 分段或限制大小。每一段都是从游戏开始起的完整录像。
 - 进行中的 `grid`、`cam` 录制在服务器重启或崩溃后会作为下一段继续。
-- 崩溃约丢失最后一秒。下次启动时，会把没有结尾的文件复制到最后一条完整记录为止，生成 `<文件名>-recovered.brec`；原文件不会改动。副本需要相应的可用磁盘空间，每个文件只处理一次。
+- 磁盘跟得上时，记录至少每秒交给 Windows 一次。崩溃会丢失仍在等待写入的部分：通常不到一秒，磁盘落后时更多（数量见 `/beous status`），断电可能丢失更多。下次启动时，会把没有有效结尾的文件复制到最后一条完整记录为止，生成 `<文件名>-recovered.brec`；原文件不会改动。损坏记录之后的内容不会恢复。副本需要相应的可用磁盘空间，每个文件只处理一次。
 - 记录时间最长 49.7 天。`grid`、`cam` 满 45 天会自动开始下一段，跟随录制满 46 天结束。
 - 文件至少每秒写出一次，转换器可以边录边读。
 - `/beous convert` 会为监视 records 文件夹的转换器写入请求文件 `<records>/.convert/requests/<ms>-<hex>.json`。
+
+### 录像包含的信息
+
+录像包含服务器发送给摄像机或被跟随玩家的内容：视野内玩家的名称、UUID、皮肤、位置与装备、玩家列表，以及聊天（`recordChat` 为 false 时除外）。跟随录制还包含该玩家的物品栏与操作输入。`markers.jsonl` 与日志中会留有使用命令者的名称。Beous 不会告知玩家正在录制；如有需要，请事先说明录制范围与保存期限。
 
 ## 工作原理
 
@@ -168,7 +190,7 @@ mods/
 | 录制自行停止 | 可用磁盘空间低于 `minFreeMiB` |
 | 其他问题 | `logs/latest.log` 中有 `Beous` 的记录，反馈问题时请附上 |
 
-下界和末地的 `grid` 录制尚未测试。
+下界和末地的 `grid` 录制，以及持续数周的录制尚未测试。
 
 ## 构建
 
@@ -181,6 +203,13 @@ xmake -y
 ```
 
 `Beous.dll` 和 `manifest.json` 输出到 `bin/Beous/`。另见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+无需服务器即可验证的部分用以下命令测试：
+
+```powershell
+xmake build beous-tests
+xmake run beous-tests
+```
 
 ## 致谢
 

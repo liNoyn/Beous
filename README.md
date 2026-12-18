@@ -96,6 +96,9 @@ For OPs and the console; for every player when `everyoneCanUse` is on.
 | `/beous stop <name\|player\|all>` | Stops and saves |
 | `/beous list` | Recordings, cameras and converter status |
 | `/beous title <name> <title>` | Sets a title. Quote it if it has spaces |
+| `/beous mark <name> <text>` | Marks this moment in the recording, and in `markers.jsonl` beside the recordings (time, place, file, part) |
+| `/beous status` | Tick times and what Beous adds to them, memory waiting to be written, free space, the last trouble and the next try, schedules |
+| `/beous storage` | What the recordings take, and which ones are over `keepDays` or `maxRecordingsGiB` |
 | `/beous convert [name]` | Asks a converter to convert the newest part |
 
 Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record in the caller's dimension (the overworld from the console).
@@ -115,14 +118,29 @@ Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record i
 | `rotateMinutes` | Split interval in minutes (0: never) |
 | `maxFileMiB` | Size limit per file (0: none); the file is split at 90% of it. A large area gets a higher limit on its own, since each part starts with the whole terrain |
 | `maxQueueMiB` | Memory for packets waiting to be written, per file (0: none). When full, the file ends and a new part starts |
-| `maxTotalQueueMiB` | The same for all recordings together (default 1024, 0: none). When full, the files with the most waiting end; `grid` and `cam` start a new part, a follow recording stops |
+| `maxTotalQueueMiB` | Memory for packets waiting to be written, for all recordings together (default 1024, 0: none). It counts the packets themselves, the one being written included; the server needs a little more. One recording can hold 7/8 of it at most, so a file whose disk is too slow ends before the others are affected |
 | `minFreeMiB` | Free disk space below which all recordings stop |
 | `maxCameras` | Maximum number of cameras across all recordings |
 | `everyoneCanUse` | Let every player use `/beous` (default false) |
 | `recover` | At startup, make a usable copy of recordings that a crash cut off (default true) |
+| `recordChat` | Record chat, `/say`, `/tell` and join messages that the camera or player sees (default true) |
+| `keepDays`, `maxRecordingsGiB` | Recordings older than this, or the oldest ones above this total, are reported (0: off) |
+| `autoDelete` | Delete the reported recordings (default false). Never one from the last 24 hours, one that is open or has no end, or one with a file `<recording>.brec.keep` beside it |
+| `schedules` | Recordings that start and stop by themselves, see below |
 | `squareMargin` | Chunks loaded around a camera's square so its border chunks are finished (default 6; less leaves the edge unsent) |
 | `radiusExtra` | View distance a camera asks for beyond half its square's side (default 1) |
 | `innerMargin` | Margin on the sides of a `grid` camera that face another camera (default: `squareMargin`) |
+
+### Schedules
+
+```json
+"schedules": [
+  {"name": "night", "kind": "cam", "position": [120, 80, -340], "radius": 12, "days": ["fri", "sat"], "start": "22:00", "stop": "02:00"},
+  {"name": "town", "kind": "grid", "area": [-150, -250, 350, 250], "start": "18:00", "stop": "23:00", "stopWhenEmptyMinutes": 10}
+]
+```
+
+Times are the server's local time. `stop` before `start` means the next day, and `days` (all, if left out) are the days a recording starts on. `dimension` is 0, 1 (Nether) or 2 (End). With `stopWhenEmptyMinutes`, recording stops after that long without players and starts again when one joins. A scheduled recording that you stop by hand stays off for that day, until the server restarts.
 
 ## Recordings
 
@@ -130,10 +148,14 @@ Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record i
 - **BREC1** holds the packets BDS sent (packet header and body, unchanged) and the recorded player's own input, each with a timestamp.
 - By default a `grid` or `cam` session is one file from start to stop. Set `rotateMinutes`, `maxFileMiB` or `maxQueueMiB` to split or cap it. Each part is a complete recording from game start.
 - Running `grid` and `cam` recordings resume after a server restart or crash, as the next part.
-- A crash loses about the last second. At the next start, a file without its end is copied up to its last whole record as `<file>-recovered.brec`; the original is not changed. This needs free disk space for the copy, and is done once per file.
+- Records are handed to Windows at least once a second while the disk keeps up. A crash loses what was still waiting: usually less than a second, more when the disk is behind (`/beous status` shows how much), and a power failure can take more. At the next start, a file without a valid end is copied up to its last whole record as `<file>-recovered.brec`; the original is not changed. What lies behind a damaged record is not recovered. This needs free disk space for the copy, and is done once per file.
 - Record times hold 49.7 days. After 45 days, `grid` and `cam` start a new part by themselves; a follow recording ends after 46 days.
 - Files are flushed at least once a second, so a converter can follow a recording while it grows.
 - `/beous convert` writes a request file, `<records>/.convert/requests/<ms>-<hex>.json`, for a converter watching the records folder.
+
+### What a Recording Contains
+
+A recording holds what the server sent to the camera or the followed player: the names, UUIDs, skins, positions and equipment of players in view, the player list, and chat unless `recordChat` is false. A follow recording also holds that player's inventory and input. `markers.jsonl` and the log hold the names of those who used commands. Beous does not tell players that they are recorded; if they should know, announce it, and say what is recorded and for how long it is kept.
 
 ## How It Works
 
@@ -168,7 +190,7 @@ Measured on a local BDS:
 | Recordings stopped on their own | Free disk space fell below `minFreeMiB` |
 | Something else | `logs/latest.log` has entries from `Beous`. Attach them when reporting a bug |
 
-Not yet tested: `grid` in the Nether and the End.
+Not yet tested: `grid` in the Nether and the End, and recordings that run for weeks.
 
 ## Building
 
@@ -181,6 +203,13 @@ xmake -y
 ```
 
 `Beous.dll` and `manifest.json` are output to `bin/Beous/`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+What needs no server is tested by:
+
+```powershell
+xmake build beous-tests
+xmake run beous-tests
+```
 
 ## Acknowledgments
 

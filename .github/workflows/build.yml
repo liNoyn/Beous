@@ -46,6 +46,11 @@ jobs:
       - run: xmake repo -u
       - run: xmake f -p windows -a x64 -m release -y --target_type=server
       - run: xmake -v -y
+      # A failure here stops the job: nothing is uploaded, and a tag makes no release.
+      - name: Test what needs no server
+        run: |
+          xmake build -y beous-tests
+          xmake run beous-tests
       - uses: actions/upload-artifact@v7
         with:
           name: Beous-${{ github.sha }}

@@ -8,7 +8,6 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
-#include <string_view>
 
 #include <nlohmann/json.hpp>
 
@@ -94,12 +93,12 @@ void BeousMod::readConfig() {
     gMaxQueueBytes = static_cast<std::uint64_t>(mMaxQueueMiB) << 20;
     // On by default, unlike the others: a disk that stops writing would otherwise take the server's memory. A
     // 129x129 camera had 8 MiB waiting at most, its whole terrain is 400 MiB (2026-12-18).
-    gMaxTotalQueueBytes = static_cast<std::uint64_t>(limit("maxTotalQueueMiB", 1024)) << 20;
+    gQueueBudget.limit = static_cast<std::uint64_t>(limit("maxTotalQueueMiB", 1024)) << 20;
     mRecover       = flag("recover", true);
     mEveryone      = flag("everyoneCanUse", false);
     if (mFillTest) log.warn("fillTest: filling terrain without counting the client's own replies (testing only)");
     auto dir = text("dir", "records");
-    mDir     = std::filesystem::path(std::u8string_view(reinterpret_cast<char8_t const*>(dir.c_str())));
+    mDir     = fromUtf8(dir);
     if (mDir.is_relative()) mDir = getSelf().getModDir() / mDir;
 }
 

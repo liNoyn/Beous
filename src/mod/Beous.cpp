@@ -148,7 +148,7 @@ bool BeousMod::enable() {
         if (problem) getSelf().getLogger().warn("{}", m);
         else getSelf().getLogger().info("{}", m);
     });
-    getSelf().getLogger().info("Running as server {}. Recordings go to: {}", mServer, mDir.string());
+    getSelf().getLogger().info("Running as server {}. Recordings go to: {}", mServer, utf8(mDir));
     return true;
 }
 

@@ -249,13 +249,14 @@ BeousMod::PartEnd BeousMod::stopCameras(Session& s, std::string const& reason) {
 // Ends a part's file, counts it and logs how it went, now or when it is written.
 BeousMod::PartEnd BeousMod::savePart(Session& s, int part, std::shared_ptr<Recording> const& rec, std::string const& reason) {
     auto done = [this, id = s.id, name = s.name, part](Recording& r, SaveResult const& result) {
-        auto  file = r.path().filename().string();
+        auto  file = utf8(r.path().filename());
         auto& log  = getSelf().getLogger();
         if (result.failed()) log.error("{}: part {} {}: {}", name, part, result.text(), file);
         else if (!result.complete()) log.warn("{}: part {} {}: {}", name, part, result.text(), file);
         else log.info("{}: part {} saved: {}", name, part, file);
         auto it = mSessions.find(lower(name));
         if (it == mSessions.end() || it->second.id != id) return; // stopped since
+        if (!result.complete()) it->second.lastEnd = "part " + std::to_string(part) + " " + result.text();
         if (result.failed()) ++it->second.failed;
         else it->second.files.push_back(file);
     };
@@ -366,10 +367,10 @@ void BeousMod::tickSessions() {
                         "{}: the recording stopped while they are still here, {}: {}",
                         c.recording->player(),
                         result->text(),
-                        c.recording->path().filename().string()
+                        utf8(c.recording->path().filename())
                     );
     }
-    if (auto waiting = gTotalQueued.load(); waiting >= (64u << 20) && Clock::now() - mWarnedQueue >= std::chrono::minutes(1)) {
+    if (auto waiting = gQueueBudget.used(); waiting >= (64u << 20) && Clock::now() - mWarnedQueue >= std::chrono::minutes(1)) {
         mWarnedQueue = Clock::now();
         getSelf().getLogger().warn("The disk is slower than the recordings: {} MiB are waiting to be written", waiting >> 20);
     }
@@ -390,27 +391,22 @@ void BeousMod::tickSessions() {
         }
         if (startFailed || (rec && rec->stopped())) {
             // Ended by itself: a limit, a write error, the first camera gone, or no file at all. The cameras log in
-            // again for the next part, at once only if this one lasted: where nothing can be written, they would
-            // otherwise come and go every second.
-            bool lasted = !startFailed && Clock::now() - s.partStarted >= std::chrono::minutes(1);
+            // again for the next part, at once only if this one lasted and the disk kept up (Retry).
+            auto lasted = startFailed ? Clock::duration{} : Clock::now() - s.partStarted;
+            bool bad    = rec && rec->state().diskTrouble();
             if (rec) getSelf().getLogger().info("{}: splitting the recording (writing stopped)", s.name);
-            auto end = stopCameras(s, {});
-            if (!lasted) ++s.failures;
-            else s.failures = end.result && end.result->failed() ? 1 : 0;
-            if (s.failures) {
-                auto wait = std::min(10 << std::min(s.failures - 1, 5), 300);
-                s.retryAt = Clock::now() + std::chrono::seconds(wait);
-                getSelf().getLogger().warn("{}: not recording, trying again in {} s", s.name, wait);
+            stopCameras(s, {});
+            if (auto wait = s.retry.ended(lasted, bad); wait.count()) {
+                s.retryAt = Clock::now() + wait;
+                getSelf().getLogger().warn("{}: not recording, trying again in {} s", s.name, wait.count());
             } else startCameras(s);
             saveSessions();
             continue;
         }
         if (!rec) continue;
         restartLost(s);
-        auto part  = mRotateMinutes > 0 ? std::chrono::milliseconds(std::chrono::minutes(mRotateMinutes))
-                                        : std::chrono::milliseconds(kMaxPart);
-        bool old   = rec->elapsedMs() >= static_cast<std::uint64_t>(part.count());
-        bool large = rec->limit() && rec->written() >= rec->limit() / 10 * 9;
+        bool old   = partIsOld(rec->elapsedMs(), mRotateMinutes);
+        bool large = partIsLarge(rec->written(), rec->limit());
         bool lost = false, missing = false;
         {
             std::lock_guard lock(mMutex);

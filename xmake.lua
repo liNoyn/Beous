@@ -46,3 +46,18 @@ target("Beous")
     add_headerfiles("src/**.h")
     add_files("src/**.cpp")
     add_includedirs("src")
+
+-- What can be tested without a server: xmake build beous-tests, then xmake run beous-tests
+target("beous-tests")
+    set_default(false)
+    set_kind("binary")
+    set_languages("c++20")
+    if is_plat("windows") then
+        add_defines("NOMINMAX", "UNICODE")
+        add_cxflags("/utf-8", "/W4")
+        set_exceptions("cxx")
+        set_toolchains("clang-cl")
+    end
+    add_packages("levilamina", {links = {}, linkdirs = {}}) -- only for nlohmann_json's headers
+    add_files("tests/*.cpp", "src/recording/Brec.cpp", "src/recording/Recovery.cpp")
+    add_includedirs("src")

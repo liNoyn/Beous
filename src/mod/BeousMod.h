@@ -154,8 +154,8 @@ public:
         Clock::time_point        partStarted;
         std::vector<std::string> files;      // parts that were saved, whole or cut short
         int                      failed = 0; // parts that could not be written to the end
-        // Parts that ended within a minute, or could not be written, one after another: the next one waits (tickSessions).
-        int                      failures = 0;
+        std::string              lastEnd;    // the last part that did not end well, and how
+        Retry                    retry;      // parts that ended by themselves, one after another
         Clock::time_point        retryAt{};  // with no group: when to start again
         std::map<std::string, CamSpot> spots; // lower(camera) -> where it films (this part)
     };

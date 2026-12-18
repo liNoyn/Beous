@@ -3,9 +3,12 @@
 #include "mod/BeousMod.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <tuple>
 
 #include <nlohmann/json.hpp>
@@ -40,12 +43,40 @@ void BeousMod::saveSessions() {
     }
 }
 
+// What the commands would not have allowed: such a session is not started.
+static char const* wrong(BeousMod::Session const& s) {
+    if (fileNamePart(s.name) != s.name || s.name.empty() || s.name.size() > 8) return "its name";
+    if (s.kind != "grid" && s.kind != "cam") return "its kind";
+    if (s.dim < 0 || s.dim > 2) return "its dimension";
+    if (!std::isfinite(s.x) || !std::isfinite(s.y) || !std::isfinite(s.z)) return "its position";
+    if (s.part < 0 || s.radius < 2 || s.radius > BeousMod::kMaxBigHalf) return "its radius or part";
+    long long w = static_cast<long long>(s.area.cx1) - s.area.cx0 + 1, h = static_cast<long long>(s.area.cz1) - s.area.cz0 + 1;
+    if (w < 1 || h < 1 || s.cellsX < 1 || s.cellsZ < 1 || s.cellsX > 64 || s.cellsZ > 64) return "its area";
+    if (s.kind == "grid" && ((w - 1) / s.cellsX >= BeousMod::kMaxTile || (h - 1) / s.cellsZ >= BeousMod::kMaxTile)) return "its area";
+    return nullptr;
+}
+
 void BeousMod::loadSessions() {
     auto file = getSelf().getModDir() / "sessions.json";
     if (!std::filesystem::exists(file)) return;
-    try {
+    // One entry that cannot be used costs only itself. The file is written anew at once, so a copy of it is kept.
+    auto broken = [&](std::string const& why) {
+        auto            copy = getSelf().getModDir() / "sessions.json.broken";
+        std::error_code ec;
+        std::filesystem::copy_file(file, copy, std::filesystem::copy_options::overwrite_existing, ec);
+        getSelf().getLogger().error("sessions.json: {}; a copy of the file is in sessions.json.broken", why);
+    };
+    nlohmann::json list;
+    {
         std::ifstream in(file);
-        for (auto& j : nlohmann::json::parse(in)) {
+        list = nlohmann::json::parse(in, nullptr, false);
+    }
+    if (!list.is_array()) {
+        broken("cannot be read, nothing is resumed");
+        return;
+    }
+    for (auto& j : list) {
+        try {
             Session s;
             s.name   = j.at("name").get<std::string>();
             s.kind   = j.at("kind").get<std::string>();
@@ -64,11 +95,11 @@ void BeousMod::loadSessions() {
             s.z      = p[2].get<float>();
             s.radius = j.value("radius", 8);
             s.part   = j.value("part", 0);
+            if (auto why = wrong(s)) throw std::runtime_error(why);
             mToRestore.push_back(s);
+        } catch (std::exception const& e) {
+            broken("a recording cannot be resumed (" + std::string(e.what()) + ")");
         }
-    } catch (std::exception const& e) {
-        getSelf().getLogger().error("Cannot read sessions.json: {}", e.what());
-        return;
     }
 }
 

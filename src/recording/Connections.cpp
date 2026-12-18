@@ -248,7 +248,7 @@ void BeousMod::onConnect(NetworkIdentifier const& id, std::string const& name, s
         }
         updateActive();
     }
-    if (started) getSelf().getLogger().info("{}: recording started: {}", name, started->path().string());
+    if (started) getSelf().getLogger().info("{}: recording started: {}", name, utf8(started->path()));
 }
 
 std::shared_ptr<Recording> BeousMod::start(std::string const& name, Pending& pending, Group const* group) {
@@ -262,9 +262,8 @@ std::shared_ptr<Recording> BeousMod::start(std::string const& name, Pending& pen
     // Never over an existing recording (started, stopped and started again within a second): the next free second.
     std::filesystem::path path;
     for (int later = 0; later == 0 || std::filesystem::exists(path); ++later)
-        path = mDir
-             / (safe + "-" + mServer + "-" + stamp("%Y%m%d-%H%M%S", later)
-                + (group ? "-p" + std::to_string(group->part) : "") + ".brec");
+        path = mDir / fromUtf8(safe + "-" + fileNamePart(mServer) + "-" + stamp("%Y%m%d-%H%M%S", later)
+                               + (group ? "-p" + std::to_string(group->part) : "") + ".brec");
     nlohmann::ordered_json header{
         {"format",            1                                                            },
         {"mode",              "follow"                                                     },
@@ -342,7 +341,7 @@ void BeousMod::onDisconnect(NetworkIdentifier const& id) {
     }
     save(rec, {}, [this, filled, answers](Recording& r, SaveResult const& result) {
         if (!result.complete()) {
-            getSelf().getLogger().error("{}: left, recording {}: {}", r.player(), result.text(), r.path().string());
+            getSelf().getLogger().error("{}: left, recording {}: {}", r.player(), result.text(), utf8(r.path()));
             return;
         }
         getSelf().getLogger().info(
@@ -350,7 +349,7 @@ void BeousMod::onDisconnect(NetworkIdentifier const& id) {
             r.player(),
             filled,
             answers,
-            r.path().string()
+            utf8(r.path())
         );
     });
 }
@@ -367,8 +366,8 @@ void BeousMod::stopAll(std::string const& reason, bool wait) {
     }
     for (auto& rec : recs)
         save(rec, reason, [this](Recording& r, SaveResult const& result) {
-            if (result.complete()) getSelf().getLogger().info("{}: recording saved: {}", r.player(), r.path().string());
-            else getSelf().getLogger().error("{}: recording {}: {}", r.player(), result.text(), r.path().string());
+            if (result.complete()) getSelf().getLogger().info("{}: recording saved: {}", r.player(), utf8(r.path()));
+            else getSelf().getLogger().error("{}: recording {}: {}", r.player(), result.text(), utf8(r.path()));
         });
     if (wait) finishSaves(true);
 }
@@ -382,7 +381,7 @@ std::optional<SaveResult> BeousMod::save(std::shared_ptr<Recording> const& rec, 
     }
     getSelf().getLogger().info(
         "{}: still being written, {} MiB to go",
-        rec->path().filename().string(),
+        utf8(rec->path().filename()),
         (rec->queued() + (1u << 20) - 1) >> 20
     );
     mSaving.push_back({rec, std::move(done)});

@@ -258,7 +258,7 @@ struct Commands {
                     mod.updateActive();
                 }
                 for (auto& rec : follows) {
-                    auto file   = rec->path().filename().string();
+                    auto file   = utf8(rec->path().filename());
                     auto result = mod.save(rec, {}, [&mod, file](Recording& r, SaveResult const& res) {
                         auto& log = mod.getSelf().getLogger();
                         if (res.complete()) log.info("{}: recording saved: {}", r.player(), file);
@@ -299,7 +299,7 @@ struct Commands {
                 std::error_code                    ec;
                 for (auto& e : std::filesystem::directory_iterator(mod.mDir, ec))
                     if (e.path().extension() == ".brec"
-                        && (name.empty() || lower(e.path().filename().string()).rfind(lower(name) + "-", 0) == 0))
+                        && (name.empty() || lower(utf8(e.path().filename())).rfind(lower(name) + "-", 0) == 0))
                         files.push_back(e.path());
                 std::erase_if(files, [&](auto const& f) {
                     for (auto& [k, s] : mod.mSessions)
@@ -330,8 +330,8 @@ struct Commands {
                     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
                     out << nlohmann::json{
                         {"version",   1                                },
-                        {"recording", newest.filename().string()       },
-                        {"name",      newest.stem().string()           },
+                        {"recording", utf8(newest.filename())       },
+                        {"name",      utf8(newest.stem())           },
                         {"by",        origin.getName()                 }
                     }.dump();
                     if (!out.flush()) ec = std::make_error_code(std::errc::io_error);
@@ -343,7 +343,7 @@ struct Commands {
                     output.error("Cannot write the conversion request: {}", ec.message());
                     return;
                 }
-                output.success("Conversion requested: {} (if a converter is running, it writes the zip when done)", newest.filename().string());
+                output.success("Conversion requested: {} (if a converter is running, it writes the zip when done)", utf8(newest.filename()));
         };
         cmd.overload().text("convert").execute([convert](CommandOrigin const& origin, CommandOutput& output) {
             convert(origin, output, {});

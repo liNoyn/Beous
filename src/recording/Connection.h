@@ -45,6 +45,7 @@ struct Group {
     std::string                                                               title;
     int                                                                       part = 1;
     int                                                                       joined = 0; // cameras that joined (under mMutex)
+    bool                                                                      startFailed = false; // no file (under mMutex)
     bool                                                                      lost = false; // split: a camera cannot come back (under mMutex)
     // Further cameras that left, to be started again into this same recording (under mMutex): their names, and the
     // connection each left from (what it had in the recording is handed to the camera that comes back).

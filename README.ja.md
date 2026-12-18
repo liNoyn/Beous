@@ -9,7 +9,7 @@
   <a href="README.md">English</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**バージョン 0.1.2** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**バージョン 0.1.3** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 Bedrock Dedicated Server（BDS）の中でリプレイを録画する、[LeviLamina](https://github.com/LiteLDev/LeviLamina) のサーバー MOD です。
 
@@ -157,6 +157,9 @@ OP とコンソール用です。`everyoneCanUse` を有効にすると全員が
 | カメラが参加しない | BDS が拒否した理由がログに出ます。Minecraft を更新した後は Beous も更新してください |
 | 録画にチャンクが足りない | 区切りの開始 2 分後にログで警告します。`squareMargin` を減らさないでください |
 | `/beous list` に `too small` と出る | BDS が要求より小さい描画距離しか許していません。区画を小さくしてください |
+| 「NOT saved completely」と出る | ディスクへの書き込みに失敗しました。ファイルの終わりが壊れている可能性があります。ドライブと空き容量を確認してください。`grid`・`cam` は 10 秒後に録り直し、失敗が続くと間隔を空けます（最大 5 分）。追従録画は、その人が入り直すまで止まります |
+| 「cut short」と出る | 上限（`maxQueueMiB`、`maxFileMiB`）に達したか、空き容量が足りなくなりました。ファイルはそこまでの内容で完結しています |
+| 設定が効かない | 使えなかった `config.json` の値と、代わりに使った値がログに出ます |
 | 録画が勝手に止まった | 空き容量が `minFreeMiB` を下回りました |
 | そのほか | `logs/latest.log` に `Beous` の記録があります。不具合の報告に添付してください |
 

@@ -147,7 +147,11 @@ public:
         float                    x = 0, y = 150, z = 0;
         std::shared_ptr<Group>   group;
         Clock::time_point        partStarted;
-        std::vector<std::string> files;
+        std::vector<std::string> files;      // parts that were saved, whole or cut short
+        int                      failed = 0; // parts that could not be written to the end
+        // Parts that ended within a minute, or could not be written, one after another: the next one waits (tickSessions).
+        int                      failures = 0;
+        Clock::time_point        retryAt{};  // with no group: when to start again
         std::map<std::string, CamSpot> spots; // lower(camera) -> where it films (this part)
     };
 
@@ -162,7 +166,10 @@ private:
     int                            mMargin = 6, mRadiusExtra = 1, mInnerMargin = -1;
     std::string cameraName(Session const& s, int index) const;
     void        startCameras(Session& s);
-    void        stopCameras(Session& s, std::string const& reason);
+    // The result of the part's file; none if there was no file.
+    std::optional<SaveResult> stopCameras(Session& s, std::string const& reason);
+    // Counts a finished part, and logs it unless it is complete (then the caller does).
+    bool        notePart(Session& s, int part, Recording& rec, SaveResult const& result);
     bool        carryOver(Session& s);
     void        saveSessions();
     void        loadSessions();

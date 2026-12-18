@@ -9,7 +9,7 @@
   <a href="README.ja.md">日本語</a> &nbsp;·&nbsp; <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-**Version 0.1.2** · **Author: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**Version 0.1.3** · **Author: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 A [LeviLamina](https://github.com/LiteLDev/LeviLamina) server mod that records replays inside a Bedrock Dedicated Server (BDS).
 
@@ -157,6 +157,9 @@ Measured on a local BDS:
 | A camera does not join | The log says why BDS refused it. After a Minecraft update, update Beous too |
 | Chunks are missing from the recording | The log warns two minutes into each part. Do not lower `squareMargin` |
 | "too small" in `/beous list` | BDS granted a smaller view distance than asked. Use smaller cells |
+| "NOT saved completely" | Writing to the disk failed. The file may be damaged at the end; check the drive and its free space. `grid` and `cam` try again after 10 s, then less and less often (5 min at most); a follow recording stops until the player joins again |
+| "cut short" | A limit was reached (`maxQueueMiB`, `maxFileMiB`) or the disk ran low. The file is whole up to that point |
+| A setting has no effect | The log names every `config.json` value it could not use and what it used instead |
 | Recordings stopped on their own | Free disk space fell below `minFreeMiB` |
 | Something else | `logs/latest.log` has entries from `Beous`. Attach them when reporting a bug |
 

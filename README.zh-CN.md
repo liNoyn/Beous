@@ -9,7 +9,7 @@
   <a href="README.md">English</a> &nbsp;·&nbsp; <a href="README.ja.md">日本語</a>
 </p>
 
-**版本 0.1.2** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
+**版本 0.1.3** · **作者: Noyn** · **Windows x64** · **Bedrock Dedicated Server 1.26.60**
 
 在 Bedrock Dedicated Server（BDS）内部录制回放的 [LeviLamina](https://github.com/LiteLDev/LeviLamina) 服务端模组。
 
@@ -157,6 +157,9 @@ mods/
 | 摄像机无法加入 | 日志会说明 BDS 拒绝的原因。更新 Minecraft 后请同时更新 Beous |
 | 录像缺少区块 | 每段开始两分钟后日志会发出警告。请不要调小 `squareMargin` |
 | `/beous list` 中出现 `too small` | BDS 给出的视距小于请求值。请使用更小的单元 |
+| 显示 “NOT saved completely” | 写入磁盘失败，文件末尾可能已损坏。请检查磁盘及其可用空间。`grid`、`cam` 会在 10 秒后重新录制，若持续失败则逐渐延长间隔（最长 5 分钟）；跟随录制会停止，直到该玩家重新加入 |
+| 显示 “cut short” | 达到上限（`maxQueueMiB`、`maxFileMiB`）或磁盘空间不足。文件到该处为止是完整的 |
+| 设置不生效 | 日志会列出 `config.json` 中无法使用的值以及实际使用的值 |
 | 录制自行停止 | 可用磁盘空间低于 `minFreeMiB` |
 | 其他问题 | `logs/latest.log` 中有 `Beous` 的记录，反馈问题时请附上 |
 

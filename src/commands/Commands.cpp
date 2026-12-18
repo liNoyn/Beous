@@ -224,8 +224,12 @@ struct Commands {
                         ++it;
                         continue;
                     }
-                    mod.stopCameras(it->second, {});
-                    output.success("{}: recording saved ({} files)", it->second.name, it->second.files.size());
+                    auto  result = mod.stopCameras(it->second, {});
+                    auto& s      = it->second;
+                    if (result && !result->complete()) output.error("{}: last part {}", s.name, result->text());
+                    if (s.failed) output.error("{}: {} files could not be saved completely (see the log)", s.name, s.failed);
+                    if (s.files.empty()) output.error("{}: stopped, nothing was saved", s.name);
+                    else output.success("{}: recording saved ({} files)", s.name, s.files.size());
                     it = mod.mSessions.erase(it);
                     ++done;
                 }
@@ -250,8 +254,13 @@ struct Commands {
                     mod.updateActive();
                 }
                 for (auto& rec : follows) {
-                    rec->finish({});
-                    output.success("Follow recording saved: {}", rec->path().filename().string());
+                    auto result = rec->finish({});
+                    auto file   = rec->path().filename().string();
+                    if (result.complete()) output.success("Follow recording saved: {}", file);
+                    else {
+                        output.error("Follow recording {}: {}", result.text(), file);
+                        mod.getSelf().getLogger().error("{}: recording {}: {}", rec->player(), result.text(), file);
+                    }
                     ++done;
                 }
                 if (!done) output.error("{} is not being recorded", p.name);
@@ -353,6 +362,8 @@ struct Commands {
                     rec ? rec->written() / 1048576.0 : 0.0,
                     s.files.size()
                 );
+                if (s.failed) output.success("  {} files could not be saved completely (see the log)", s.failed);
+                if (!s.group) output.success("  not recording now: waiting to try again (see the log)");
             }
             {
                 std::lock_guard lock(mod.mCamMutex);

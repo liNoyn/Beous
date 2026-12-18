@@ -208,7 +208,7 @@ void BeousMod::startCameras(Session& s) {
 }
 
 // Ends the current part: the recording is saved and the cameras leave.
-void BeousMod::stopCameras(Session& s, std::string const& reason) {
+std::optional<SaveResult> BeousMod::stopCameras(Session& s, std::string const& reason) {
     std::shared_ptr<Recording> rec;
     std::vector<std::string>   cams;
     if (s.group) { // cameras of this part that have not logged in yet never will
@@ -218,7 +218,7 @@ void BeousMod::stopCameras(Session& s, std::string const& reason) {
     }
     {
         std::lock_guard lock(mMutex);
-        if (!s.group) return;
+        if (!s.group) return std::nullopt;
         rec  = s.group->rec;
         cams = s.group->cams;
         for (auto& cam : cams) {
@@ -237,15 +237,29 @@ void BeousMod::stopCameras(Session& s, std::string const& reason) {
         mGroups.erase(lower(s.name));
         updateActive();
     }
+    std::optional<SaveResult> result;
     if (rec) {
-        rec->finish(reason);
-        s.files.push_back(rec->path().filename().string());
-        getSelf().getLogger().info("{}: part {} saved: {}", s.name, s.part, rec->path().filename().string());
+        result = rec->finish(reason);
+        if (notePart(s, s.part, *rec, *result))
+            getSelf().getLogger().info("{}: part {} saved: {}", s.name, s.part, rec->path().filename().string());
     }
     if (auto level = ll::service::getLevel())
         for (auto& cam : cams)
             if (auto* pl = level->getPlayer(cam)) pl->disconnect("Recording finished");
     s.group.reset();
+    return result;
+}
+
+bool BeousMod::notePart(Session& s, int part, Recording& rec, SaveResult const& result) {
+    auto file = rec.path().filename().string();
+    if (result.failed()) {
+        ++s.failed;
+        getSelf().getLogger().error("{}: part {} {}: {}", s.name, part, result.text(), file);
+        return false;
+    }
+    s.files.push_back(file);
+    if (!result.complete()) getSelf().getLogger().warn("{}: part {} {}: {}", s.name, part, result.text(), file);
+    return result.complete();
 }
 
 // First tick: sessions that were running when the server stopped start again (unless started anew meanwhile).
@@ -341,8 +355,51 @@ void BeousMod::tickSessions() {
         stopAll("disk-low"); // follow recordings too
         return;
     }
+    {
+        // A follow recording that ended by itself cannot go on before the player joins again.
+        std::lock_guard lock(mMutex);
+        for (auto& [k, c] : mConns)
+            if (c.recording && !c.group)
+                if (auto result = c.recording->endedEarly())
+                    getSelf().getLogger().error(
+                        "{}: the recording stopped while they are still here, {}: {}",
+                        c.recording->player(),
+                        result->text(),
+                        c.recording->path().filename().string()
+                    );
+    }
     for (auto& [k, s] : mSessions) {
-        auto rec = s.group ? s.group->rec : nullptr;
+        if (!s.group) { // waiting to start again (below)
+            if (Clock::now() < s.retryAt) continue;
+            getSelf().getLogger().info("{}: trying again", s.name);
+            startCameras(s);
+            saveSessions();
+            continue;
+        }
+        std::shared_ptr<Recording> rec;
+        bool                       startFailed;
+        {
+            std::lock_guard lock(mMutex);
+            rec         = s.group->rec;
+            startFailed = s.group->startFailed && !rec;
+        }
+        if (startFailed || (rec && rec->stopped())) {
+            // Ended by itself: a limit, a write error, the first camera gone, or no file at all. The cameras log in
+            // again for the next part, at once only if this one lasted: where nothing can be written, they would
+            // otherwise come and go every second.
+            bool lasted = !startFailed && Clock::now() - s.partStarted >= std::chrono::minutes(1);
+            if (rec) getSelf().getLogger().info("{}: splitting the recording (writing stopped)", s.name);
+            auto result = stopCameras(s, {});
+            if (!lasted) ++s.failures;
+            else s.failures = result && result->failed() ? 1 : 0;
+            if (s.failures) {
+                auto wait = std::min(10 << std::min(s.failures - 1, 5), 300);
+                s.retryAt = Clock::now() + std::chrono::seconds(wait);
+                getSelf().getLogger().warn("{}: not recording, trying again in {} s", s.name, wait);
+            } else startCameras(s);
+            saveSessions();
+            continue;
+        }
         if (!rec) continue;
         restartLost(s);
         bool old   = mRotateMinutes > 0 && rec->elapsedMs() >= static_cast<std::uint64_t>(mRotateMinutes) * 60000;
@@ -380,14 +437,14 @@ void BeousMod::tickSessions() {
                 s.group->cams.size(),
                 s.group->joined
             );
-        if (!old && !large && !lost && !rec->stopped()) continue;
+        if (!old && !large && !lost) continue;
         getSelf().getLogger().info(
             "{}: splitting the recording ({})",
             s.name,
-            old ? "time" : large ? "size" : lost ? "a camera left" : "writing stopped"
+            old ? "time" : large ? "size" : "a camera left"
         );
         // A part that is only long or large keeps its cameras (see carryOver); anything else starts them again.
-        if ((old || large) && !lost && !rec->stopped() && carryOver(s)) {
+        if (!lost && carryOver(s)) {
             saveSessions();
             continue;
         }

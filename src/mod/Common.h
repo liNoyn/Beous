@@ -25,8 +25,8 @@ inline std::string utf8Prefix(std::string const& s, std::size_t maxBytes) {
     return s.substr(0, end);
 }
 
-inline std::string stamp(char const* format) {
-    auto    now = std::time(nullptr);
+inline std::string stamp(char const* format, int later = 0) { // later: seconds from now
+    auto    now = std::time(nullptr) + later;
     std::tm tm{};
     gmtime_s(&tm, &now);
     char buf[64];

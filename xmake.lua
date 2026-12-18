@@ -18,7 +18,7 @@ end
 
 target("Beous")
     add_rules("@levibuildscript/linkrule")
-    add_rules("@levibuildscript/modpacker", {modVersion = "0.1.2"})
+    add_rules("@levibuildscript/modpacker", {modVersion = "0.1.3"})
     if is_plat("windows") then
         add_defines("NOMINMAX", "UNICODE", "_HAS_CXX23=1")
         set_exceptions("none") -- do not clash with /EHa

@@ -1,6 +1,6 @@
 format = 4
 id = "github.com/liNoyn/Beous"
-version = "0.1.2"
+version = "0.1.3"
 
 [info]
 logo = "https://raw.githubusercontent.com/liNoyn/Beous/refs/heads/main/assets/Beous.png"

@@ -224,6 +224,7 @@ void BeousMod::onConnect(NetworkIdentifier const& id, std::string const& name, s
             started = start(name, *it->second.pending, g != mGroupOfCam.end() ? g->second.get() : nullptr);
         } catch (std::exception const& e) {
             getSelf().getLogger().error("{}: cannot start recording: {}", name, e.what());
+            if (auto g = mGroupOfCam.find(lower(name)); g != mGroupOfCam.end()) g->second->startFailed = true;
         }
         mArmed.erase(armed);
         if (started) {
@@ -258,9 +259,12 @@ std::shared_ptr<Recording> BeousMod::start(std::string const& name, Pending& pen
         safe.clear();
         for (char c : group->name) safe.push_back(std::isalnum(static_cast<unsigned char>(c)) || c == '_' ? c : '_');
     }
-    auto path = mDir
-              / (safe + "-" + mServer + "-" + stamp("%Y%m%d-%H%M%S") + (group ? "-p" + std::to_string(group->part) : "")
-                 + ".brec");
+    // Never over an existing recording (started, stopped and started again within a second): the next free second.
+    std::filesystem::path path;
+    for (int later = 0; later == 0 || std::filesystem::exists(path); ++later)
+        path = mDir
+             / (safe + "-" + mServer + "-" + stamp("%Y%m%d-%H%M%S", later)
+                + (group ? "-p" + std::to_string(group->part) : "") + ".brec");
     nlohmann::ordered_json header{
         {"format",            1                                                            },
         {"mode",              "follow"                                                     },
@@ -327,7 +331,7 @@ void BeousMod::onDisconnect(NetworkIdentifier const& id) {
     }
     if (!rec) return;
     rec->event(Clock::now(), nlohmann::json{{"e", "connection_end"}, {"connectionId", rec->connectionId}});
-    rec->finish({});
+    auto result = rec->finish({});
     {
         std::string text;
         {
@@ -336,6 +340,10 @@ void BeousMod::onDisconnect(NetworkIdentifier const& id) {
             text += "own-skipped:" + std::to_string(mOwnSkipped);
         }
         if (!text.empty()) getSelf().getLogger().info("Picked up from area broadcasts: {}", text);
+    }
+    if (!result.complete()) {
+        getSelf().getLogger().error("{}: left, recording {}: {}", rec->player(), result.text(), rec->path().string());
+        return;
     }
     getSelf().getLogger().info(
         "{}: left, recording saved ({} sections filled, {} replies): {}",
@@ -357,8 +365,9 @@ void BeousMod::stopAll(std::string const& reason) {
         updateActive();
     }
     for (auto& r : recs) {
-        r->finish(reason);
-        getSelf().getLogger().info("{}: recording saved: {}", r->player(), r->path().string());
+        auto result = r->finish(reason);
+        if (result.complete()) getSelf().getLogger().info("{}: recording saved: {}", r->player(), r->path().string());
+        else getSelf().getLogger().error("{}: recording {}: {}", r->player(), result.text(), r->path().string());
     }
 }
 

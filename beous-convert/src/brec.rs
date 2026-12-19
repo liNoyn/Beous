@@ -1,4 +1,7 @@
-use crate::events::Recording;
+use crate::{
+    connections::{Part, Router},
+    events::Recording,
+};
 use std::fs::File;
 use std::io::{self, BufReader, Read};
 use std::path::Path;
@@ -63,17 +66,21 @@ impl<'a> Cursor<'a> {
     }
 }
 
+/// Reads every record, or only those of one connection with its times counted from its beginning.
 pub fn scan(
     path: &Path,
+    part: Option<&Part>,
     mut visit: impl FnMut(u32, u32, &[u8]) -> Result<()>,
 ) -> Result<Recording> {
     read(
         BufReader::with_capacity(256 * 1024, File::open(path)?),
+        part,
         &mut visit,
     )
 }
 fn read(
     mut r: impl Read,
+    part: Option<&Part>,
     visit: &mut impl FnMut(u32, u32, &[u8]) -> Result<()>,
 ) -> Result<Recording> {
     let mut h = [0; 10];
@@ -92,6 +99,8 @@ fn read(
     let mut rec = [0; 9];
     let mut index = 0u64;
     let mut previous = 0;
+    let mut router = Router::default();
+    let base = part.map_or(0, |p| p.start);
     loop {
         r.read_exact(&mut rec).map_err(|e| {
             invalid(format!(
@@ -114,8 +123,13 @@ fn read(
                 "record {index} at {ms} ms, expected {size} payload bytes: {e}"
             ))
         })?;
+        let ms = ms.saturating_sub(base);
         match rec[0] {
             1 => {
+                router.packet();
+                if part.is_some_and(|p| !router.within(p)) {
+                    continue;
+                }
                 let mut c = Cursor(&data);
                 let id = c.uv()? & 1023;
                 if id == 2 && c.0 == 3u32.to_be_bytes() {
@@ -125,6 +139,15 @@ fn read(
                     .map_err(|e| invalid(format!("record {index}, {ms} ms, packet {id}: {e}")))?
             }
             2 => {
+                if let Some(part) = part {
+                    let event = crate::json::object(&data)?;
+                    if let Some(title) = crate::events::title(&event) {
+                        info.title = title.to_owned();
+                    }
+                    if router.event(&event)? || !router.within(part) {
+                        continue;
+                    }
+                }
                 if let Some((kind, body)) = info.input(ms, &data)? {
                     visit(info.clock.time(ms), kind, &body)?
                 }
@@ -151,6 +174,8 @@ fn read(
                         return Err(invalid("END counters do not match recording"));
                     }
                 }
+                // Other connections may go on after this one.
+                let ms = part.map_or(ms, |p| p.stop - p.start);
                 info.ms = ms;
                 info.playback_ms = info.clock.time(ms);
                 return Ok(info);
@@ -177,7 +202,7 @@ mod tests {
     fn boundaries() {
         let mut b = sample();
         assert_eq!(
-            read(&b[..], &mut |t, id, d| {
+            read(&b[..], None, &mut |t, id, d| {
                 assert_eq!((t, id, d.len()), (1, 174, 0));
                 Ok(())
             })
@@ -186,10 +211,10 @@ mod tests {
             9
         );
         for i in 0..b.len() {
-            assert!(read(&b[..i], &mut |_, _, _| Ok(())).is_err())
+            assert!(read(&b[..i], None, &mut |_, _, _| Ok(())).is_err())
         }
         b.push(0);
-        assert!(read(&b[..], &mut |_, _, _| Ok(())).is_err())
+        assert!(read(&b[..], None, &mut |_, _, _| Ok(())).is_err())
     }
     #[test]
     fn varint() {
@@ -216,6 +241,9 @@ fn ordered_end_counts_and_loss() {
             end.as_bytes(),
         ]
         .concat();
-        assert_eq!(read(input.as_slice(), &mut |_, _, _| Ok(())).is_ok(), ok);
+        assert_eq!(
+            read(input.as_slice(), None, &mut |_, _, _| Ok(())).is_ok(),
+            ok
+        );
     }
 }

@@ -115,22 +115,25 @@ pub fn object(data: &[u8]) -> Result<std::collections::BTreeMap<&str, &str>> {
     p.trim();
     p.require("{")?;
     let mut keys = std::collections::BTreeMap::new();
-    loop {
-        p.trim();
-        let key = p.string()?;
-        if key.contains('\\') {
-            return Err(invalid("escaped header keys unsupported"));
+    p.trim();
+    if !p.eat("}") {
+        loop {
+            p.trim();
+            let key = p.string()?;
+            if key.contains('\\') {
+                return Err(invalid("escaped header keys unsupported"));
+            }
+            p.trim();
+            p.require(":")?;
+            if keys.insert(key, p.value(0)?).is_some() {
+                return Err(invalid("duplicate header key"));
+            }
+            p.trim();
+            if p.eat("}") {
+                break;
+            }
+            p.require(",")?;
         }
-        p.trim();
-        p.require(":")?;
-        if keys.insert(key, p.value(0)?).is_some() {
-            return Err(invalid("duplicate header key"));
-        }
-        p.trim();
-        if p.eat("}") {
-            break;
-        }
-        p.require(",")?;
     }
     p.trim();
     if !p.0.is_empty() {
@@ -151,6 +154,56 @@ pub fn validate(data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// The text of a JSON string literal.
+pub fn text(literal: &str) -> Option<String> {
+    let mut chars = literal.strip_prefix('"')?.strip_suffix('"')?.chars();
+    let mut units = Vec::new();
+    while let Some(c) = chars.next() {
+        let c = match c {
+            '\\' => match chars.next()? {
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    units.push(u16::from_str_radix(&hex, 16).ok()?);
+                    continue;
+                }
+                'b' => '\x08',
+                'f' => '\x0c',
+                'n' => '\n',
+                'r' => '\r',
+                't' => '\t',
+                c => c,
+            },
+            c => c,
+        };
+        units.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+    }
+    Some(String::from_utf16_lossy(&units))
+}
+pub fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            '\0'..='\x1f' => out += &format!("\\u{:04x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+#[test]
+fn strings() {
+    for (literal, plain) in [
+        (r#""a\\b\"c""#, "a\\b\"c"),
+        (r#""\u9332\u753b \ud83d\ude00""#, "録画 😀"),
+        (r#""C:\\x""#, "C:\\x"),
+    ] {
+        assert_eq!(text(literal).unwrap(), plain);
+        assert_eq!(text(&quote(plain)).unwrap(), plain);
+    }
+    assert_eq!(quote("\n"), r#""\u000a""#);
+    assert!(object(b"{}").unwrap().is_empty());
+}
 #[test]
 fn header() {
     assert!(validate(br#"{"format":1,"bedrockProtocol":2225,"meta":[true,{"n":-1.2e3}]}"#).is_ok());

@@ -1,6 +1,7 @@
 use crate::{
     archive::Archive,
     brec::{self, Cursor, Result, invalid},
+    connections::Part,
     java::{self, var},
     mapping, terrain,
 };
@@ -360,7 +361,11 @@ impl Segments {
         Ok(())
     }
 }
-fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording, String)> {
+fn timeline(
+    input: &Path,
+    part: Option<&Part>,
+    w: &mut Zip,
+) -> Result<(u32, crate::events::Recording, String)> {
     let mut segments = Segments::new()?;
     let mut encoded = Vec::new();
     let mut tick = 0;
@@ -389,7 +394,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
     let mut early = crate::block_entity::Early::default();
     let mut dust = Dust::default();
     let mut frames = crate::frames::Frames::default();
-    let info = brec::scan(input, |ms, id, body| {
+    let info = brec::scan(input, part, |ms, id, body| {
         if !started && !awaiting.is_empty() {
             delay = ms;
         }
@@ -717,11 +722,12 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
     segments.end(w, tick)?;
     Ok((tick, info, segments.entries.join(",")))
 }
-pub fn convert(input: &Path, output: &Path) -> Result<()> {
+/// Converts one connection; None when the recording has no other.
+pub fn convert(input: &Path, part: Option<&Part>, output: &Path) -> Result<()> {
     let file = File::create_new(output)?;
     let result = (|| {
         let mut zip = Archive::new(BufWriter::new(file));
-        let (ticks, info, entries) = timeline(input, &mut zip)?;
+        let (ticks, info, entries) = timeline(input, part, &mut zip)?;
         let id = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -729,7 +735,7 @@ pub fn convert(input: &Path, output: &Path) -> Result<()> {
         let metadata = format!(
             r#"{{"uuid":"{a:08x}-0000-4000-8000-{b:012x}","name":{title},"version_string":"26.3","world_name":{world},"data_version":5023,"protocol_version":777,"total_ticks":{ticks},"markers":{{}},"chunks":{{{entries}}}}}"#,
             title = info.title,
-            world = info.world,
+            world = part.map_or(&info.world, |p| &p.server),
             a = id >> 48,
             b = id & 0xffffffffffff
         );

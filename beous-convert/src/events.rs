@@ -2,6 +2,7 @@ use crate::{
     brec::{Cursor, Result, invalid},
     json::object,
 };
+use std::collections::BTreeMap;
 fn base64(s: &str) -> Result<Vec<u8>> {
     if s.len() > 1_398_104 || !s.len().is_multiple_of(4) {
         return Err(invalid("invalid base64 length"));
@@ -52,6 +53,13 @@ fn label<'a>(v: Option<&&'a str>) -> Option<&'a str> {
             && !s[1..s.len() - 1].trim().is_empty()
     })
 }
+/// The title an event gives to the recording, as a JSON string.
+pub fn title<'a>(event: &BTreeMap<&str, &'a str>) -> Option<&'a str> {
+    if event.get("e") != Some(&r#""title""#) {
+        return None;
+    }
+    label(event.get("title"))
+}
 impl Recording {
     pub fn from_header(data: &[u8]) -> Result<Self> {
         let h = object(data)?;
@@ -75,9 +83,7 @@ impl Recording {
     pub fn input(&mut self, ms: u32, data: &[u8]) -> Result<Option<(u32, Vec<u8>)>> {
         let event = object(data)?;
         self.clock.event(ms, event.get("e").copied().unwrap_or(""));
-        if event.get("e") == Some(&r#""title""#)
-            && let Some(title) = label(event.get("title"))
-        {
+        if let Some(title) = title(&event) {
             self.title = title.to_owned();
         }
         if event.get("e") == Some(&r#""fixed_ready""#)

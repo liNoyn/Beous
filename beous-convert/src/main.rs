@@ -5,6 +5,7 @@ mod block_entity;
 mod brec;
 mod cache;
 mod checkpoint;
+mod connections;
 mod daylight;
 mod deflate;
 mod dust;
@@ -17,6 +18,7 @@ mod java;
 mod json;
 mod light;
 mod mapping;
+mod output;
 mod requests;
 mod sounds;
 mod stacked;
@@ -30,7 +32,7 @@ fn inspect(path: &Path) -> brec::Result<()> {
     let mut encoded = Vec::new();
     let mut bytes = 0u64;
     let mut sections = 0u64;
-    let info = brec::scan(path, |_, id, body| {
+    let info = brec::scan(path, None, |_, id, body| {
         *packets.entry(id).or_insert(0u64) += 1;
         terrain::decode(id, body, |pos, layers, _| {
             let b = bounds
@@ -73,8 +75,8 @@ fn inspect(path: &Path) -> brec::Result<()> {
     );
     Ok(())
 }
-const USAGE: &str = "Beous Convert 0.2.5 preview (Bedrock 2225 -> Java 777)
-  beous-convert [convert] INPUT.brec OUTPUT.zip
+const USAGE: &str = "Beous Convert 0.3.0 preview (Bedrock 2225 -> Java 777)
+  beous-convert [convert] INPUT.brec OUTPUT.zip|OUTPUT_DIR
   beous-convert inspect INPUT.brec [...]
   beous-convert requests|watch RECORDS OUTPUT_DIR";
 fn main() -> std::process::ExitCode {
@@ -118,19 +120,30 @@ fn main() -> std::process::ExitCode {
     }
     u8::from(failed).into()
 }
-fn run(input: &Path, output: &Path) -> std::process::ExitCode {
+fn run(input: &Path, to: &Path) -> std::process::ExitCode {
     let start = std::time::Instant::now();
-    match flashback::convert(input, output) {
-        Ok(()) => {
+    let zip = to
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let written = if zip {
+        output::file(input, to).map(|()| (to.to_owned(), None))
+    } else {
+        output::folder(input, to).map(|w| (w.path, w.problem))
+    };
+    match written {
+        Ok((path, problem)) => {
             println!(
                 "Wrote {} in {:.3} s",
-                output.display(),
+                path.display(),
                 start.elapsed().as_secs_f64()
             );
-            0.into()
+            if problem.is_some() {
+                eprintln!("some connections could not be converted");
+            }
+            u8::from(problem.is_some()).into()
         }
         Err(e) => {
-            eprintln!("{} -> {}: {e}", input.display(), output.display());
+            eprintln!("{} -> {}: {e}", input.display(), to.display());
             1.into()
         }
     }

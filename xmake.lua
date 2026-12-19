@@ -19,7 +19,7 @@ end
 
 target("Beous")
     add_rules("@levibuildscript/linkrule")
-    add_rules("@levibuildscript/modpacker", {modVersion = "0.2.0"})
+    add_rules("@levibuildscript/modpacker", {modVersion = "0.3.0"})
     if is_plat("windows") then
         add_defines("NOMINMAX", "UNICODE", "_HAS_CXX23=1")
         set_exceptions("none") -- do not clash with /EHa
@@ -61,5 +61,5 @@ target("beous-tests")
     end
     add_packages("levilamina", {links = {}, linkdirs = {}}) -- only for nlohmann_json's headers
     add_packages("zstd")
-    add_files("tests/*.cpp", "src/recording/Brec.cpp", "src/recording/Recovery.cpp", "src/recording/Schedule.cpp", "src/storage/*.cpp|SessionStore.cpp")
+    add_files("tests/*.cpp", "src/commands/Text.cpp", "src/recording/Brec.cpp", "src/recording/Recovery.cpp", "src/recording/Schedule.cpp", "src/storage/*.cpp|SessionStore.cpp")
     add_includedirs("src")

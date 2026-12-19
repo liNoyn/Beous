@@ -86,7 +86,7 @@ mods/
 
 ## 命令
 
-供 OP 和控制台使用；开启 `everyoneCanUse` 后所有玩家均可使用。命令回复和日志为英文。
+供 OP 和控制台使用；开启 `everyoneCanUse` 后所有玩家均可使用。命令回复为英文，将 `language` 设为 `"ja"` 时为日文；日志为英文。
 
 | 命令 | 作用 |
 |---|---|
@@ -122,6 +122,7 @@ mods/
 | `minFreeMiB` | 可用磁盘空间低于该值时停止所有录制 |
 | `maxCameras` | 所有录制合计的摄像机数量上限 |
 | `everyoneCanUse` | 允许所有玩家使用 `/beous`（默认 false） |
+| `language` | `/beous` 的回复语言：`"en"` 或 `"ja"`（默认 `"en"`）。日志始终为英文 |
 | `recover` | 启动时为因崩溃而中断的录像生成可用的副本（默认 true） |
 | `recordChat` | 录制摄像机或玩家看到的聊天、`/say`、`/tell` 与加入消息（默认 false） |
 | `compress` | 用 Zstandard 将已结束的录像压缩为 `<录像>.brec.zst`（默认 false），见[录像文件](#录像文件) |

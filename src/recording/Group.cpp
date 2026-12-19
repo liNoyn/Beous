@@ -326,7 +326,12 @@ void BeousMod::runCarry() {
     }
     if (stop || job.next >= job.chunks.size()) {
         if (!job.spawn.empty()) job.rec->packet(Clock::now(), std::exchange(job.spawn, {}));
-        getSelf().getLogger().info(
+        // Cut short: the part after this one takes all the terrain again (carryOver, or a new login).
+        if (stop && job.next < job.chunks.size())
+            getSelf().getLogger().warn(
+                "{}: that part ended with {} of {} terrain chunks carried over", job.name, job.written, job.chunks.size()
+            );
+        else getSelf().getLogger().info(
             "{}: terrain carried over to the next part ({} chunks, {} not loaded, {} s)",
             job.name,
             job.written,

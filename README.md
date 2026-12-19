@@ -86,7 +86,7 @@ The recording is in `mods/Beous/records/`. `view-distance` in `server.properties
 
 ## Commands
 
-For OPs and the console; for every player when `everyoneCanUse` is on.
+For OPs and the console; for every player when `everyoneCanUse` is on. The answers are in English, or in Japanese with `language` set to `"ja"`.
 
 | Command | What it does |
 |---|---|
@@ -122,6 +122,7 @@ Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record i
 | `minFreeMiB` | Free disk space below which all recordings stop |
 | `maxCameras` | Maximum number of cameras across all recordings |
 | `everyoneCanUse` | Let every player use `/beous` (default false) |
+| `language` | What `/beous` answers in: `"en"` or `"ja"` (default `"en"`). The log is always English |
 | `recover` | At startup, make a usable copy of recordings that a crash cut off (default true) |
 | `recordChat` | Record chat, `/say`, `/tell` and join messages that the camera or player sees (default false) |
 | `compress` | Pack finished recordings with Zstandard, as `<recording>.brec.zst` (default false), see [Recordings](#recordings) |

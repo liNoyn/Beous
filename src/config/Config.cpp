@@ -11,6 +11,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "commands/Text.h"
+
 namespace beous {
 
 constexpr int kMaxMiB     = 1 << 30;        // 1 PiB
@@ -96,6 +98,8 @@ void BeousMod::readConfig() {
     gQueueBudget.limit = static_cast<std::uint64_t>(limit("maxTotalQueueMiB", 1024)) << 20;
     mRecover       = flag("recover", true);
     mEveryone      = flag("everyoneCanUse", false);
+    if (auto language = text("language", "en"); !useLanguage(language))
+        log.warn("config.json: \"language\" must be \"en\" or \"ja\", not \"{}\"; using \"en\"", language);
     mRecordChat    = flag("recordChat", false);
     mCompress      = flag("compress", false);
     mStorageRules.keepDays = number("keepDays", 0, 0, 36500);

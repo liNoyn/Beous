@@ -20,10 +20,15 @@ struct StoredFile {
     std::filesystem::path           path;
     std::uint64_t                   size = 0;
     std::filesystem::file_time_type time;
-    bool                            kept = false; // "<file>.keep" lies beside it
+    bool                            kept = false; // see isKept
 };
 
-// The .brec files of the folder, oldest first.
+// "<name>.brec.zst": a recording packed by compressRecording, which checked it first.
+[[nodiscard]] bool isCompressed(std::filesystem::path const& file);
+// "<name>.brec.keep" lies beside the recording, packed or not.
+[[nodiscard]] bool isKept(std::filesystem::path const& file);
+
+// The .brec and .brec.zst files of the folder, oldest first.
 [[nodiscard]] std::vector<StoredFile> listRecordings(std::filesystem::path const& dir);
 
 // What the rules would remove, oldest first: files that are too old, then as many as it takes to get below maxBytes.

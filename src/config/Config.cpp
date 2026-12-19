@@ -96,7 +96,8 @@ void BeousMod::readConfig() {
     gQueueBudget.limit = static_cast<std::uint64_t>(limit("maxTotalQueueMiB", 1024)) << 20;
     mRecover       = flag("recover", true);
     mEveryone      = flag("everyoneCanUse", false);
-    mRecordChat    = flag("recordChat", true);
+    mRecordChat    = flag("recordChat", false);
+    mCompress      = flag("compress", false);
     mStorageRules.keepDays = number("keepDays", 0, 0, 36500);
     mStorageRules.maxBytes = static_cast<std::uint64_t>(number("maxRecordingsGiB", 0, 0, kMaxMiB >> 10)) << 30;
     mAutoDelete            = flag("autoDelete", false);

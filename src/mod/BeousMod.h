@@ -37,6 +37,7 @@
 #include "recording/Recovery.h"
 #include "recording/Schedule.h"
 #include "recording/TerrainFill.h"
+#include "storage/Compress.h"
 #include "storage/Storage.h"
 
 namespace beous {
@@ -204,7 +205,7 @@ private:
     Meter                  mServerTicks, mOwnTicks; // from tick to tick, and Beous's own part of it
     std::uint64_t          mFreeBytes = 0;          // freeSpace(), every second while something records or is scheduled
     [[nodiscard]] std::optional<std::uint64_t> freeSpace() const;
-    bool                   mRecordChat = true;      // config "recordChat"
+    bool                   mRecordChat = false;     // config "recordChat"
 
     std::string beginSession(Session s);
 
@@ -227,6 +228,10 @@ private:
     Clock::time_point mNextStorage{};
     void              tickStorage();
     void              stopStorage();
+
+    bool              mCompress = false; // config "compress"
+    Compressor        mCompressor;
+    Clock::time_point mNextCompress{};
     bool        carryOver(Session& s);
     void        saveSessions();
     void        loadSessions();

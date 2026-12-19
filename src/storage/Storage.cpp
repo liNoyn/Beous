@@ -12,10 +12,15 @@ namespace beous {
 
 namespace fs = std::filesystem;
 
-static bool isKept(fs::path file) {
-    std::error_code ec;
-    file += L".keep";
-    return fs::exists(file, ec) || ec; // not known: kept
+bool isCompressed(fs::path const& file) { return file.extension() == L".zst" && file.stem().extension() == L".brec"; }
+
+bool isKept(fs::path const& file) {
+    auto marked = [](fs::path f) {
+        std::error_code ec;
+        f += L".keep";
+        return fs::exists(f, ec) || ec; // not known: kept
+    };
+    return marked(file) || (isCompressed(file) && marked(fs::path(file).replace_extension()));
 }
 
 std::vector<StoredFile> listRecordings(fs::path const& dir) {
@@ -23,7 +28,7 @@ std::vector<StoredFile> listRecordings(fs::path const& dir) {
     std::error_code         ec;
     for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e;
-        if (it->path().extension() != L".brec" || !it->is_regular_file(e)) continue;
+        if ((it->path().extension() != L".brec" && !isCompressed(it->path())) || !it->is_regular_file(e)) continue;
         StoredFile f{it->path(), fs::file_size(it->path(), e), {}, false};
         if (e) continue;
         f.time = fs::last_write_time(f.path, e);
@@ -45,7 +50,7 @@ std::vector<StoredFile> planCleanup(std::vector<StoredFile> const& files, Storag
         bool many = rules.maxBytes && total > rules.maxBytes;
         if (!old && !many) continue;
         if (f.kept || now - f.time < std::chrono::hours(24)) continue;
-        if (auto ends = endsWithBrecEnd(f.path); !ends || !*ends) continue;
+        if (auto ends = endsWithBrecEnd(f.path); !isCompressed(f.path) && (!ends || !*ends)) continue;
         total -= f.size;
         plan.push_back(f);
     }

@@ -123,7 +123,8 @@ mods/
 | `maxCameras` | 所有录制合计的摄像机数量上限 |
 | `everyoneCanUse` | 允许所有玩家使用 `/beous`（默认 false） |
 | `recover` | 启动时为因崩溃而中断的录像生成可用的副本（默认 true） |
-| `recordChat` | 录制摄像机或玩家看到的聊天、`/say`、`/tell` 与加入消息（默认 true） |
+| `recordChat` | 录制摄像机或玩家看到的聊天、`/say`、`/tell` 与加入消息（默认 false） |
+| `compress` | 用 Zstandard 将已结束的录像压缩为 `<录像>.brec.zst`（默认 false），见[录像文件](#录像文件) |
 | `keepDays`、`maxRecordingsGiB` | 报告早于该天数的录像，以及超出该总量的最旧录像（0 = 关闭） |
 | `autoDelete` | 删除所报告的录像（默认 false）。24 小时内的、正被打开的、没有结尾的，以及旁边有 `<录像>.brec.keep` 文件的录像不会删除 |
 | `schedules` | 按时间自动开始和停止的录制，见下文 |
@@ -151,11 +152,12 @@ mods/
 - 磁盘跟得上时，记录至少每秒交给 Windows 一次。崩溃会丢失仍在等待写入的部分：通常不到一秒，磁盘落后时更多（数量见 `/beous status`），断电可能丢失更多。下次启动时，会把没有有效结尾的文件复制到最后一条完整记录为止，生成 `<文件名>-recovered.brec`；原文件不会改动。损坏记录之后的内容不会恢复。副本需要相应的可用磁盘空间，每个文件只处理一次。
 - 记录时间最长 49.7 天。`grid`、`cam` 满 45 天会自动开始下一段，跟随录制满 46 天结束。
 - 文件至少每秒写出一次，转换器可以边录边读。
+- 启用 `compress` 后，已结束的录像会压缩为 `<录像>.brec.zst`，通常为原大小的十分之一到五分之一。压缩文件会先解压并与原文件比较，一致后才删除原文件。没有有效结尾的、正在使用的、等待 `/beous convert` 的，以及带有 `.brec.keep` 的录像不会处理。用 `zstd -d` 可还原 `.brec`。**Beous Convert 目前还不能读取 `.brec.zst`**，请先解压。
 - `/beous convert` 会为监视 records 文件夹的转换器写入请求文件 `<records>/.convert/requests/<ms>-<hex>.json`。
 
 ### 录像包含的信息
 
-录像包含服务器发送给摄像机或被跟随玩家的内容：视野内玩家的名称、UUID、皮肤、位置与装备、玩家列表，以及聊天（`recordChat` 为 false 时除外）。跟随录制还包含该玩家的物品栏与操作输入。`markers.jsonl` 与日志中会留有使用命令者的名称。Beous 不会告知玩家正在录制；如有需要，请事先说明录制范围与保存期限。
+录像包含服务器发送给摄像机或被跟随玩家的内容：视野内玩家的名称、UUID、皮肤、位置与装备、玩家列表；`recordChat` 为 true 时还包含聊天。跟随录制还包含该玩家的物品栏与操作输入。`markers.jsonl` 与日志中会留有使用命令者的名称。Beous 不会告知玩家正在录制；如有需要，请事先说明录制范围与保存期限。
 
 ## 工作原理
 
@@ -222,3 +224,5 @@ xmake run beous-tests
 源代码采用 **LGPL-3.0-only** 许可（[LICENSE](LICENSE)、[COPYING](COPYING)）。
 
 Minecraft 是 Mojang Synergies AB 的商标；Beous 与 Mojang 和 Microsoft 无关。
+
+Beous.dll 包含 [Zstandard](https://github.com/facebook/zstd)（BSD 许可证，Copyright (c) Meta Platforms, Inc. and affiliates）。

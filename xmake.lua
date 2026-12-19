@@ -11,6 +11,7 @@ option_end()
 -- Build against the LeviLamina version your server runs
 add_requires("levilamina 26.60.0", {configs = {target_type = get_config("target_type")}})
 add_requires("levibuildscript")
+add_requires("zstd")
 
 if not has_config("vs_runtime") then
     set_runtimes("MD")
@@ -38,7 +39,7 @@ target("Beous")
         )
         set_toolchains("clang-cl")
     end
-    add_packages("levilamina")
+    add_packages("levilamina", "zstd")
     add_syslinks("bcrypt") -- ES384 for the virtual players' login (Windows CNG)
     set_kind("shared")
     set_languages("c++20")
@@ -59,5 +60,6 @@ target("beous-tests")
         set_toolchains("clang-cl")
     end
     add_packages("levilamina", {links = {}, linkdirs = {}}) -- only for nlohmann_json's headers
-    add_files("tests/*.cpp", "src/recording/Brec.cpp", "src/recording/Recovery.cpp", "src/recording/Schedule.cpp", "src/storage/Storage.cpp")
+    add_packages("zstd")
+    add_files("tests/*.cpp", "src/recording/Brec.cpp", "src/recording/Recovery.cpp", "src/recording/Schedule.cpp", "src/storage/*.cpp|SessionStore.cpp")
     add_includedirs("src")

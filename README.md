@@ -123,7 +123,8 @@ Names are letters, digits and `_`, up to 8 characters. `grid` and `cam` record i
 | `maxCameras` | Maximum number of cameras across all recordings |
 | `everyoneCanUse` | Let every player use `/beous` (default false) |
 | `recover` | At startup, make a usable copy of recordings that a crash cut off (default true) |
-| `recordChat` | Record chat, `/say`, `/tell` and join messages that the camera or player sees (default true) |
+| `recordChat` | Record chat, `/say`, `/tell` and join messages that the camera or player sees (default false) |
+| `compress` | Pack finished recordings with Zstandard, as `<recording>.brec.zst` (default false), see [Recordings](#recordings) |
 | `keepDays`, `maxRecordingsGiB` | Recordings older than this, or the oldest ones above this total, are reported (0: off) |
 | `autoDelete` | Delete the reported recordings (default false). Never one from the last 24 hours, one that is open or has no end, or one with a file `<recording>.brec.keep` beside it |
 | `schedules` | Recordings that start and stop by themselves, see below |
@@ -151,11 +152,12 @@ Times are the server's local time. `stop` before `start` means the next day, and
 - Records are handed to Windows at least once a second while the disk keeps up. A crash loses what was still waiting: usually less than a second, more when the disk is behind (`/beous status` shows how much), and a power failure can take more. At the next start, a file without a valid end is copied up to its last whole record as `<file>-recovered.brec`; the original is not changed. What lies behind a damaged record is not recovered. This needs free disk space for the copy, and is done once per file.
 - Record times hold 49.7 days. After 45 days, `grid` and `cam` start a new part by themselves; a follow recording ends after 46 days.
 - Files are flushed at least once a second, so a converter can follow a recording while it grows.
+- With `compress`, a recording that has ended is packed into `<recording>.brec.zst`, usually to about a tenth to a fifth of its size. The packed file is unpacked and compared with the original before the original is deleted. Recordings without a valid end, in use, waiting for `/beous convert` or marked with `.brec.keep` are left alone. `zstd -d` gives back the `.brec`. **Beous Convert does not read `.brec.zst` yet:** unpack it first.
 - `/beous convert` writes a request file, `<records>/.convert/requests/<ms>-<hex>.json`, for a converter watching the records folder.
 
 ### What a Recording Contains
 
-A recording holds what the server sent to the camera or the followed player: the names, UUIDs, skins, positions and equipment of players in view, the player list, and chat unless `recordChat` is false. A follow recording also holds that player's inventory and input. `markers.jsonl` and the log hold the names of those who used commands. Beous does not tell players that they are recorded; if they should know, announce it, and say what is recorded and for how long it is kept.
+A recording holds what the server sent to the camera or the followed player: the names, UUIDs, skins, positions and equipment of players in view, the player list, and, with `recordChat`, chat. A follow recording also holds that player's inventory and input. `markers.jsonl` and the log hold the names of those who used commands. Beous does not tell players that they are recorded; if they should know, announce it, and say what is recorded and for how long it is kept.
 
 ## How It Works
 
@@ -222,3 +224,5 @@ xmake run beous-tests
 Source code is licensed under **LGPL-3.0-only** ([LICENSE](LICENSE), [COPYING](COPYING)).
 
 Minecraft is a trademark of Mojang Synergies AB; Beous is not affiliated with Mojang or Microsoft.
+
+Beous.dll contains [Zstandard](https://github.com/facebook/zstd) (BSD license, Copyright (c) Meta Platforms, Inc. and affiliates).

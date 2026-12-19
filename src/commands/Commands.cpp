@@ -308,7 +308,7 @@ struct Commands {
                 std::vector<std::filesystem::path> files;
                 std::error_code                    ec;
                 for (auto& e : std::filesystem::directory_iterator(mod.mDir, ec))
-                    if (e.path().extension() == ".brec"
+                    if ((e.path().extension() == ".brec" || isCompressed(e.path()))
                         && (name.empty() || lower(utf8(e.path().filename())).rfind(lower(name) + "-", 0) == 0))
                         files.push_back(e.path());
                 std::erase_if(files, [&](auto const& f) {
@@ -343,7 +343,7 @@ struct Commands {
                     out << nlohmann::json{
                         {"version",   1                                },
                         {"recording", utf8(newest.filename())       },
-                        {"name",      utf8(newest.stem())           },
+                        {"name",      utf8(isCompressed(newest) ? newest.stem().stem() : newest.stem())},
                         {"by",        origin.getName()                 }
                     }.dump();
                     if (!out.flush()) ec = std::make_error_code(std::errc::io_error);
@@ -450,6 +450,7 @@ struct Commands {
             for (auto& s : mod.mSaving)
                 output.success("being finished: {} ({:.1f} MiB to go)", utf8(s.rec->path().filename()), mib(s.rec->queued()));
             if (mod.mRecovery.running()) output.success("looking for recordings that were cut off");
+            if (mod.mCompressor.running()) output.success("compressing finished recordings");
             auto line = [&](std::string const& name, std::shared_ptr<Recording> const& rec) {
                 auto delay = rec->delay();
                 output.success("{}: {:.1f} MiB waiting for {} ms (longest {} ms)", name, mib(rec->queued()), delay.now.count(), delay.most.count());

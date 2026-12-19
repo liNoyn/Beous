@@ -93,8 +93,15 @@ void BeousMod::tickSchedules() {
     }
 }
 
-// Once an hour, in a thread of its own: the limits keepDays and maxRecordingsGiB. Without autoDelete only a warning.
+// Finished recordings are packed (config "compress"), looked for once a minute. Once an hour, in a thread of its own: the limits keepDays and maxRecordingsGiB. Without autoDelete only a warning.
 void BeousMod::tickStorage() {
+    if (mCompress && Clock::now() >= mNextCompress && !mRecovery.running() && !mCompressor.running()) {
+        mNextCompress = Clock::now() + std::chrono::minutes(1);
+        mCompressor.start(mDir, static_cast<std::uint64_t>(mMinFreeMiB) << 20, [this](bool problem, std::string const& m) {
+            if (problem) getSelf().getLogger().warn("{}", m);
+            else getSelf().getLogger().info("{}", m);
+        });
+    }
     if (!mStorageRules.any()) return;
     if (mStorageRunning || Clock::now() < mNextStorage || mRecovery.running()) return;
     if (mStorageThread.joinable()) mStorageThread.join();
@@ -123,6 +130,7 @@ void BeousMod::tickStorage() {
 }
 
 void BeousMod::stopStorage() {
+    mCompressor.stop();
     mStorageStop = true;
     if (mStorageThread.joinable()) mStorageThread.join();
     mStorageStop = false;

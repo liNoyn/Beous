@@ -9,32 +9,14 @@
 
 #include <nlohmann/json.hpp>
 
-#include <windows.h>
-
 #include "mod/Common.h"
+#include "storage/File.h"
 
 namespace beous {
 
 namespace {
 
 namespace fs = std::filesystem;
-
-struct File {
-    HANDLE h = INVALID_HANDLE_VALUE;
-    File(fs::path const& path, DWORD access, DWORD share, DWORD how)
-    : h(CreateFileW(path.c_str(), access, share, nullptr, how, FILE_ATTRIBUTE_NORMAL, nullptr)) {}
-    File(File const&)            = delete;
-    File& operator=(File const&) = delete;
-    ~File() { close(); }
-    void close() {
-        if (*this) CloseHandle(std::exchange(h, INVALID_HANDLE_VALUE));
-    }
-    explicit operator bool() const { return h != INVALID_HANDLE_VALUE; }
-    bool write(std::string_view d) const {
-        DWORD n = 0;
-        return WriteFile(h, d.data(), static_cast<DWORD>(d.size()), &n, nullptr) && n == d.size();
-    }
-};
 
 std::string mib(std::uint64_t bytes) {
     auto tenths = bytes / (1u << 20) * 10 + bytes % (1u << 20) * 10 / (1u << 20);

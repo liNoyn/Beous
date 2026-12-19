@@ -22,11 +22,15 @@ struct Actor {
     pos: [f32; 3],
     rot: [f32; 3],
     player: bool,
+    // What Bedrock counts from above the feet, and its other front.
+    lift: f64,
+    turn: f32,
+    fangs: bool,
 }
 impl Actor {
     fn position(&self, p: &mut Vec<u8>) {
         for (i, v) in self.pos.iter().enumerate() {
-            let offset = if self.player && i == 1 { 1.62 } else { 0. };
+            let offset = if i == 1 { self.lift } else { 0. };
             p.extend((*v as f64 - offset).to_be_bytes());
         }
     }
@@ -37,7 +41,8 @@ impl Actor {
         var(self.id, &mut p);
         self.position(&mut p);
         for i in [1, 0, 2] {
-            p.extend(self.rot[i].to_be_bytes())
+            let turn = if i == 0 { 0. } else { self.turn };
+            p.extend((self.rot[i] + turn).to_be_bytes())
         }
         p.push(ground.into());
         action(w, 4, &p)
@@ -47,10 +52,111 @@ impl Actor {
 pub struct Actors {
     by_runtime: HashMap<u64, Actor>,
     by_unique: HashMap<u64, u64>,
-    next: u32,
+    pub next: u32,
     pub skipped: u64,
     pub items: crate::items::Items,
     pub local: Option<u64>,
+    pub local_unique: Option<u64>,
+}
+/// The eye height, from which Bedrock counts a player's position.
+const EYES: f64 = 1.62;
+fn type_id(name: &str) -> Option<u32> {
+    include_str!("../data/entities.txt")
+        .lines()
+        .find_map(|row| {
+            let (id, key) = row.split_once(' ')?;
+            (key.strip_prefix("minecraft:") == Some(name)).then(|| id.parse().ok())?
+        })
+}
+/// The Java name of an entity; `variant` is the wood of a boat.
+fn java_name(kind: &str, variant: i64) -> String {
+    let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
+    if matches!(kind, "boat" | "chest_boat") {
+        let woods =
+            "oak spruce birch jungle acacia dark_oak mangrove bamboo cherry pale_oak poplar";
+        let wood = woods.split(' ').nth(variant as usize).unwrap_or("oak");
+        return match (kind, wood) {
+            ("boat", "bamboo") => "bamboo_raft".into(),
+            (_, "bamboo") => "bamboo_chest_raft".into(),
+            _ => format!("{wood}_{kind}"),
+        };
+    }
+    match kind {
+        "villager_v2" | "npc" => "villager",
+        "zombie_villager_v2" => "zombie_villager",
+        "zombie_pigman" => "zombified_piglin",
+        "evocation_illager" => "evoker",
+        "evocation_fang" => "evoker_fangs",
+        "xp_orb" => "experience_orb",
+        "xp_bottle" => "experience_bottle",
+        "ender_crystal" => "end_crystal",
+        "eye_of_ender_signal" => "eye_of_ender",
+        "fireworks_rocket" => "firework_rocket",
+        "fishing_hook" => "fishing_bobber",
+        "thrown_trident" => "trident",
+        "tropicalfish" => "tropical_fish",
+        "wind_charge_projectile" => "wind_charge",
+        "breeze_wind_charge_projectile" => "breeze_wind_charge",
+        "wither_skull_dangerous" => "wither_skull",
+        "tripod_camera" => "armor_stand",
+        "frostbite" => "stray",
+        "ice_ball" => "snowball",
+        other => other,
+    }
+    .to_owned()
+}
+/// Metadata that decides what an entity is drawn as.
+#[derive(Default)]
+struct Look {
+    variant: i64,
+    pattern: i64,
+    colors: [i64; 2],
+    owner: Option<u64>,
+}
+impl Look {
+    fn read(c: &mut Cursor) -> Result<Self> {
+        c.take(4)?; // Body yaw.
+        for _ in 0..c.uv()? {
+            c.blob()?;
+            c.take(12)?;
+        }
+        let mut look = Self::default();
+        metadata(c, |key, value| {
+            match key {
+                2 => look.variant = value,
+                3 => look.colors[0] = value,
+                5 => look.owner = Some(zigzag(value)),
+                43 => look.pattern = value,
+                82 => look.colors[1] = value,
+                _ => {}
+            }
+            Ok(())
+        })?;
+        Ok(look)
+    }
+    // Java keeps size, pattern and both colours of a tropical fish in one number.
+    fn fish(&self) -> u32 {
+        let part = |v: i64, max| v.clamp(0, max) as u32;
+        part(self.variant, 1)
+            | part(self.pattern, 5) << 8
+            | part(self.colors[0], 15) << 16
+            | part(self.colors[1], 15) << 24
+    }
+}
+fn zigzag(v: i64) -> u64 {
+    ((v << 1) ^ (v >> 63)) as u64
+}
+/// The block a painting hangs at. Bedrock gives its middle; in Java, one of an even size
+/// reaches half a block further to the left of who looks out of it, and up.
+fn painting_block(middle: [f32; 3], side: usize, width: u32, height: u32) -> [i32; 3] {
+    let left = [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)][side];
+    let half = |size: u32| if size.is_multiple_of(2) { 0.5 } else { 0. };
+    [
+        middle[0] - left.0 * half(width),
+        middle[1] - half(height),
+        middle[2] - left.1 * half(width),
+    ]
+    .map(|v| v.floor() as i32)
 }
 impl Actors {
     pub fn clear(&mut self) {
@@ -77,8 +183,28 @@ impl Actors {
                     pos,
                     rot: [0.; 3],
                     player: true,
+                    lift: EYES,
+                    turn: 0.,
+                    fangs: false,
                 }
                 .movement(w, dim, false)?;
+            }
+            return Ok(());
+        }
+        if id == 22 {
+            return self.painting(w, &mut c);
+        }
+        if id == 27 {
+            // The bite of evoker fangs: without it they are not drawn.
+            let rid = long(&mut c)?;
+            if let Some(a) = self.by_runtime.get(&rid)
+                && a.fangs
+                && c.byte()? == 4
+            {
+                let mut p = vec![34];
+                p.extend(a.id.to_be_bytes());
+                p.push(4);
+                action(w, 1, &p)?;
             }
             return Ok(());
         }
@@ -208,30 +334,6 @@ impl Actors {
                 (rid, kind)
             };
             self.remove(w, rid)?;
-            let kind = match kind {
-                "minecraft:villager_v2" => "minecraft:villager",
-                "minecraft:zombie_villager_v2" => "minecraft:zombie_villager",
-                "minecraft:zombie_pigman" => "minecraft:zombified_piglin",
-                "minecraft:evocation_illager" => "minecraft:evoker",
-                "minecraft:xp_orb" => "minecraft:experience_orb",
-                "minecraft:ender_crystal" => "minecraft:end_crystal",
-                "minecraft:fireworks_rocket" => "minecraft:firework_rocket",
-                other => other,
-            };
-            let Some(type_id) = include_str!("../data/entities.txt")
-                .lines()
-                .find_map(|row| {
-                    let (key, name) = row.split_once(' ')?;
-                    if name == kind {
-                        key.parse::<u32>().ok()
-                    } else {
-                        None
-                    }
-                })
-            else {
-                self.skipped += 1;
-                return Ok(());
-            };
             let pos = [float(&mut c)?, float(&mut c)?, float(&mut c)?];
             c.take(12)?;
             let rot = if id == 15 {
@@ -239,12 +341,47 @@ impl Actors {
             } else {
                 [float(&mut c)?, float(&mut c)?, float(&mut c)?]
             };
+            let look = if id == 13 {
+                Look::read(&mut c)?
+            } else {
+                Look::default()
+            };
+            let name = java_name(kind, look.variant);
+            let Some(type_id) = type_id(&name) else {
+                self.skipped += 1;
+                return Ok(());
+            };
+            let data = match name.as_str() {
+                "falling_block" => {
+                    crate::mapping::lookup(look.variant as i32).map_or(0, |pair| pair.0.into())
+                }
+                // Java removes a bobber whose angler it does not know.
+                "fishing_bobber" => match look.owner.and_then(|o| self.angler(o)) {
+                    Some(angler) => angler,
+                    None => {
+                        self.skipped += 1;
+                        return Ok(());
+                    }
+                },
+                _ => 0,
+            };
+            let boat = name.ends_with("_boat") || name.ends_with("_raft");
             self.next += 1;
             let actor = Actor {
                 id: self.next + 1,
                 pos,
                 rot,
                 player,
+                lift: match name.as_str() {
+                    "player" => EYES,
+                    "falling_block" | "tnt" => 0.49,
+                    "item" => 0.125,
+                    _ if boat => 0.375,
+                    _ if name.ends_with("minecart") => 0.35 - 0.0625, // On a rail.
+                    _ => 0.,
+                },
+                turn: if boat { -90. } else { 0. },
+                fangs: name == "evoker_fangs",
             };
             let mut p = vec![1];
             var(actor.id, &mut p);
@@ -252,11 +389,20 @@ impl Actors {
             var(type_id, &mut p);
             actor.position(&mut p);
             p.push(0);
-            for value in rot {
-                p.push((value * 256. / 360.).floor() as i32 as u8)
+            for (i, value) in rot.into_iter().enumerate() {
+                let turn = if i == 0 { 0. } else { actor.turn };
+                p.push(((value + turn) * 256. / 360.).floor() as i32 as u8)
             }
-            p.push(0);
+            var(data, &mut p);
             action(w, 1, &p)?;
+            if name == "tropical_fish" {
+                let mut p = vec![101];
+                var(actor.id, &mut p);
+                p.extend([17, 1]);
+                var(look.fish(), &mut p);
+                p.push(255);
+                action(w, 1, &p)?;
+            }
             if let Some(stack) = item {
                 let mut p = vec![101];
                 var(actor.id, &mut p);
@@ -288,6 +434,9 @@ impl Actors {
             pos: [0.; 3],
             rot: [0.; 3],
             player: true,
+            lift: EYES,
+            turn: 0.,
+            fangs: false,
         };
         let actor = if id == 19 && Some(rid) == self.local {
             Some(&mut local)
@@ -335,6 +484,64 @@ impl Actors {
         };
         actor.movement(w, dim, ground)
     }
+    /// The Java entity of a player, given by unique ID.
+    fn angler(&self, unique: u64) -> Option<u32> {
+        if Some(unique) == self.local_unique {
+            return Some(1);
+        }
+        let actor = self.by_runtime.get(self.by_unique.get(&unique)?)?;
+        actor.player.then_some(actor.id)
+    }
+    fn painting(&mut self, w: &mut impl Write, c: &mut Cursor) -> Result<()> {
+        let unique = long(c)?;
+        let rid = long(c)?;
+        let middle = [float(c)?, float(c)?, float(c)?];
+        let side = c.sv()? as usize & 3;
+        let plain = |s: &str| s.replace('_', "").to_ascii_lowercase();
+        let title = plain(text(c)?);
+        self.by_unique.insert(unique, rid);
+        self.remove(w, rid)?;
+        let found = include_str!("../data/paintings.txt")
+            .lines()
+            .enumerate()
+            .find_map(|(i, row)| {
+                let mut fields = row.split(' ');
+                (plain(fields.next()?) == title).then_some(())?;
+                let mut size = || fields.next()?.parse::<u32>().ok();
+                Some((i as u32, size()?, size()?))
+            });
+        let Some((variant, width, height)) = found else {
+            self.skipped += 1;
+            return Ok(());
+        };
+        let pos = painting_block(middle, side, width, height).map(|v| v as f32);
+        self.next += 1;
+        let actor = Actor {
+            id: self.next + 1,
+            pos,
+            rot: [0.; 3],
+            player: false,
+            lift: 0.,
+            turn: 0.,
+            fangs: false,
+        };
+        let mut p = vec![1];
+        var(actor.id, &mut p);
+        p.extend(b"BeousMob");
+        p.extend(unique.to_be_bytes());
+        var(94, &mut p);
+        actor.position(&mut p);
+        // South, west, north, east: Java counts them from 2, north first.
+        p.extend([0, 0, 0, 0, [3, 4, 2, 5][side]]);
+        action(w, 1, &p)?;
+        let mut p = vec![101];
+        var(actor.id, &mut p);
+        p.extend([9, 34]);
+        var(variant + 1, &mut p);
+        p.push(255);
+        self.by_runtime.insert(rid, actor);
+        action(w, 1, &p)
+    }
 }
 pub fn local_input(w: &mut impl Write, dim: i32, body: &[u8]) -> Result<()> {
     let mut c = Cursor(body);
@@ -366,6 +573,9 @@ pub fn local_input(w: &mut impl Write, dim: i32, body: &[u8]) -> Result<()> {
         player: true,
         pos,
         rot: [pitch, yaw, head],
+        lift: EYES,
+        turn: 0.,
+        fangs: false,
     }
     .movement(w, dim, flags & (1 << 50) != 0)
 }
@@ -387,7 +597,8 @@ fn flags(w: &mut impl Write, id: u32, raw: u64) -> Result<()> {
     p.extend([0, 0, shared, 6, 20, pose, 255]);
     action(w, 1, &p)
 }
-fn player_data(w: &mut impl Write, id: u32, c: &mut Cursor) -> Result<u64> {
+/// Reads entity metadata and hands over the whole numbers in it.
+fn metadata(c: &mut Cursor, mut number: impl FnMut(u32, i64) -> Result<()>) -> Result<()> {
     let n = c.uv()?;
     if n > 4096 {
         return Err(invalid("player metadata size"));
@@ -397,15 +608,12 @@ fn player_data(w: &mut impl Write, id: u32, c: &mut Cursor) -> Result<u64> {
         let ty = c.uv()?;
         c.byte()?;
         match ty {
-            0 => {
-                c.byte()?;
-            }
-            1 => {
-                c.take(2)?;
-            }
-            2 => {
-                c.sv()?;
-            }
+            0 => number(key, c.byte()?.into())?,
+            1 => number(
+                key,
+                i16::from_le_bytes(c.take(2)?.try_into().unwrap()).into(),
+            )?,
+            2 => number(key, c.sv()?.into())?,
             3 => {
                 c.take(4)?;
             }
@@ -426,9 +634,7 @@ fn player_data(w: &mut impl Write, id: u32, c: &mut Cursor) -> Result<u64> {
             }
             7 => {
                 let raw = long(c)?;
-                if key == 0 {
-                    flags(w, id, raw)?;
-                }
+                number(key, (raw >> 1) as i64 ^ -((raw & 1) as i64))?;
             }
             8 => {
                 c.take(12)?;
@@ -436,6 +642,15 @@ fn player_data(w: &mut impl Write, id: u32, c: &mut Cursor) -> Result<u64> {
             _ => return Err(invalid("unrecognized metadata type")),
         }
     }
+    Ok(())
+}
+fn player_data(w: &mut impl Write, id: u32, c: &mut Cursor) -> Result<u64> {
+    metadata(c, |key, value| {
+        if key == 0 {
+            flags(w, id, zigzag(value))?;
+        }
+        Ok(())
+    })?;
     for _ in 0..c.uv()? {
         c.uv()?;
         c.sv()?;
@@ -445,7 +660,7 @@ fn player_data(w: &mut impl Write, id: u32, c: &mut Cursor) -> Result<u64> {
         c.take(4)?;
     }
     let uid = i64::from_le_bytes(c.take(8)?.try_into().unwrap());
-    Ok(((uid << 1) ^ (uid >> 63)) as u64)
+    Ok(zigzag(uid))
 }
 
 // fixed_ready stores feet coordinates, unlike PlayerAuthInput and MovePlayer.
@@ -500,4 +715,45 @@ fn respawn_only_applies_server_ready_position() {
     actors.packet(&mut out, 0, 45, &body).unwrap();
     let y = f64::from_be_bytes(out[out.len() - 29..out.len() - 21].try_into().unwrap());
     assert!((y - 136.).abs() < 0.0001);
+}
+#[test]
+fn every_entity_name_exists_in_java() {
+    for variant in 0..11 {
+        for kind in ["boat", "chest_boat"] {
+            let name = java_name(kind, variant);
+            assert!(type_id(&name).is_some(), "{name}");
+        }
+    }
+    for kind in "npc evocation_fang xp_bottle eye_of_ender_signal fishing_hook thrown_trident \
+        tropicalfish wind_charge_projectile breeze_wind_charge_projectile wither_skull_dangerous \
+        tripod_camera frostbite ice_ball zombie_pigman villager_v2 falling_block painting"
+        .split_whitespace()
+    {
+        assert!(type_id(&java_name(kind, 0)).is_some(), "{kind}");
+    }
+}
+#[test]
+fn paintings_hang_where_java_centres_them() {
+    // A single block keeps its place whichever way it faces.
+    assert_eq!(painting_block([2.5, 70.5, -2.97], 0, 1, 1), [2, 70, -3]);
+    assert_eq!(painting_block([2.03, 70.5, 8.5], 3, 1, 1), [2, 70, 8]);
+    // Four by four around the corner (10, 70): Java starts one further from the left end.
+    assert_eq!(painting_block([10., 70., 4.03], 0, 4, 4), [9, 69, 4]);
+    assert_eq!(painting_block([10., 70., 4.97], 2, 4, 4), [10, 69, 4]);
+    assert_eq!(painting_block([4.97, 70., 10.], 1, 4, 4), [4, 69, 9]);
+    assert_eq!(painting_block([4.03, 70., 10.], 3, 4, 4), [4, 69, 10]);
+}
+#[test]
+fn a_bobber_needs_its_angler() {
+    let mut body = vec![4, 9];
+    string("minecraft:fishing_hook", &mut body);
+    body.extend([0; 40]);
+    body.extend([0, 1, 5, 7, 0, 14]); // No attributes; the owner is 7.
+    let mut actors = Actors::default();
+    let mut out = vec![];
+    actors.packet(&mut out, 0, 13, &body).unwrap();
+    assert!(out.is_empty() && actors.skipped == 1);
+    actors.local_unique = Some(14);
+    actors.packet(&mut out, 0, 13, &body).unwrap();
+    assert_eq!(out.last(), Some(&1));
 }

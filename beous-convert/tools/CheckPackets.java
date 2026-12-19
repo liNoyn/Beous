@@ -76,6 +76,13 @@ public class CheckPackets {
                 java.nio.file.Files.writeString(java.nio.file.Path.of(args[1]),names);
                 return;
             }
+            if (args.length==2 && args[0].equals("--paintings")) {
+                var paintings=world.lookupOrThrow(Registries.PAINTING_VARIANT);
+                var rows=new StringBuilder();
+                paintings.forEach(p -> rows.append(paintings.getKey(p).getPath()).append(" ").append(p.width()).append(" ").append(p.height()).append("\n"));
+                java.nio.file.Files.writeString(java.nio.file.Path.of(args[1]),rows);
+                return;
+            }
             var dims = world.lookupOrThrow(Registries.DIMENSION_TYPE);
             dims.forEach(d -> System.out.println(dims.getId(d) + " " + dims.getKey(d)));
             var all=new RegistryAccess.ImmutableRegistryAccess(java.util.stream.Stream.concat(builtin.registries(),world.registries()));

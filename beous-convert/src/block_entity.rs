@@ -109,6 +109,47 @@ pub fn apply(pos: Pos, bytes: &[u8], cells: &mut [u16; 4096]) -> Result<()> {
         }
     })
 }
+/// Every item frame among these block entities: its place, its item and its eighths of a turn.
+pub fn frames(
+    bytes: &[u8],
+    mut visit: impl FnMut([i32; 3], (Vec<u8>, u32)) -> Result<()>,
+) -> Result<()> {
+    let mut c = Cursor(bytes);
+    while !c.0.is_empty() {
+        if c.byte()? != 10 {
+            return Err(invalid("expected block entity compound"));
+        }
+        c.blob()?;
+        let mut xyz = [None; 3];
+        let mut frame = false;
+        let mut stack = vec![0];
+        let mut turn = 0;
+        loop {
+            let ty = c.byte()?;
+            if ty == 0 {
+                break;
+            }
+            match (ty, c.blob()?) {
+                (8, b"id") => frame = matches!(c.blob()?, b"ItemFrame" | b"GlowItemFrame"),
+                (3, b"x") => xyz[0] = Some(c.sv()?),
+                (3, b"y") => xyz[1] = Some(c.sv()?),
+                (3, b"z") => xyz[2] = Some(c.sv()?),
+                (10, b"Item") => stack = crate::items::saved(&mut c)?,
+                (5, b"ItemRotation") => {
+                    let degrees = f32::from_bits(c.le()? as u32);
+                    if degrees.is_finite() {
+                        turn = ((degrees / 45.).round() as i32).rem_euclid(8) as u32;
+                    }
+                }
+                _ => crate::items::skip(&mut c, ty, 1)?,
+            }
+        }
+        if frame && let [Some(x), Some(y), Some(z)] = xyz {
+            visit([x, y, z], (stack, turn))?;
+        }
+    }
+    Ok(())
+}
 pub fn labels(bytes: &[u8], mut visit: impl FnMut([i32; 3], &str)) -> Result<()> {
     let mut c = Cursor(bytes);
     while !c.0.is_empty() {
@@ -130,6 +171,7 @@ pub fn labels(bytes: &[u8], mut visit: impl FnMut([i32; 3], &str)) -> Result<()>
             let key = c.blob()?;
             match (ty, key) {
                 (8, b"id") => id = c.blob()?,
+                (3, b"Pose") => attr = Some(format!("pose{}", c.sv()?)),
                 (3, b"Type") => ominous = c.sv()? == 1,
                 (3, b"Base") => attr = Some(format!("banner{}", c.sv()?)),
                 (3, b"x") => xyz[0] = Some(c.sv()?),
@@ -169,7 +211,7 @@ pub fn labels(bytes: &[u8], mut visit: impl FnMut([i32; 3], &str)) -> Result<()>
             b"FlowerPot" => flower,
             b"Banner" if ominous => Some("banner15"),
             b"Banner" => attr.as_deref(),
-            b"Bed" | b"ShulkerBox" | b"Skull" => attr.as_deref(),
+            b"Bed" | b"ShulkerBox" | b"Skull" | b"CopperGolemStatue" => attr.as_deref(),
             _ => None,
         };
         if let Some(label) = label {
@@ -225,7 +267,8 @@ impl Early {
                 | "box3"
                 | "box4"
                 | "box5"
-        ) {
+        ) || label.starts_with("pose")
+        {
             self.entries.insert(p, (self.tick, label.to_owned()));
         }
     }

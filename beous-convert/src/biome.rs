@@ -73,6 +73,7 @@ fn translate(id: i32, dim: i32) -> u8 {
         192 => 5,
         193 => 40,
         194 => 54,
+        195 => 8,
         _ => fallback(dim),
     }
 }

@@ -11,6 +11,7 @@ mod dust;
 mod effects;
 mod events;
 mod flashback;
+mod frames;
 mod items;
 mod java;
 mod json;
@@ -70,7 +71,7 @@ fn inspect(path: &Path) -> brec::Result<()> {
     );
     Ok(())
 }
-const USAGE: &str = "Beous Convert 0.2.3 preview (Bedrock 2225 -> Java 777)
+const USAGE: &str = "Beous Convert 0.2.4 preview (Bedrock 2225 -> Java 777)
   beous-convert [convert] INPUT.brec OUTPUT.zip
   beous-convert inspect INPUT.brec [...]
   beous-convert requests|watch RECORDS OUTPUT_DIR";

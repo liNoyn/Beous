@@ -7,6 +7,8 @@ import json
 import struct
 import sys
 
+import repairs
+
 
 def load(path, digest):
     data = Path(path).read_bytes()
@@ -113,6 +115,9 @@ def main(states_path, mappings_path, java_path):
     translations = {parse(b): parse(j) for b, j in mappings.items()}
     names = {n for n, _ in java}
     table = {}
+    lost = []
+    blocks = {}
+    frames = []
     for block in states:
         name = "minecraft:" + block["name"]
         props = block["states"]
@@ -140,7 +145,18 @@ def main(states_path, mappings_path, java_path):
             base["infiniburn_bit"] = "0"
         if name.startswith("minecraft:cave_vines_body"):
             base["growing_plant_age"] = "0"
-        target = translations.get(key(name, base), source)
+        alias = repairs.normal(name, base)
+        target = translations.get(key(alias, base), source)
+        if "poplar" in name:
+            target = key(
+                name
+                if name.endswith("_leaves")
+                else target[0].replace("cherry", "poplar"),
+                dict(target[1]),
+            )
+        fixed = repairs.direct(name, base)
+        if fixed:
+            target = key(*fixed)
         if name == "minecraft:straw_bed":
             target = key(
                 name,
@@ -213,11 +229,13 @@ def main(states_path, mappings_path, java_path):
             values["up"] = "true"
         if jname.endswith("_stairs"):
             values["shape"] = "straight" if corner == "none" else corner
+        repairs.finish(name, base, values)
         for side, flag in edges.items():
             if side in values:
                 values[side] = "true" if flag == "1" else "false"
         jid = java.get(key(jname, values))
         if jid is None:
+            lost.append(f"{name} {dict(source[1])} -> {jname} {values}")
             continue
         wet = jid
         if "waterlogged" in values:
@@ -225,6 +243,11 @@ def main(states_path, mappings_path, java_path):
         if bid in table:
             raise ValueError(f"hash collision: {name}")
         table[bid] = (jid, wet)
+        blocks.setdefault(block["name"], jname.removeprefix("minecraft:"))
+        if block["name"] in ("frame", "glow_frame"):
+            frames.append(
+                f"{bid} {int(block['name'] == 'glow_frame')} {base['facing_direction']}"
+            )
     fluids = [
         i
         for (n, props), i in java.items()
@@ -265,6 +288,9 @@ def main(states_path, mappings_path, java_path):
         if name == "minecraft:black_bed":
             for i, color in enumerate(colors):
                 variant(f"bed{i}", f"minecraft:{color}_bed")
+        if name.endswith("copper_golem_statue"):
+            for i, pose in enumerate(("standing", "sitting", "running", "star")):
+                variant(f"pose{i}", copper_golem_pose=pose)
         if name.endswith("shulker_box"):
             for i, side in enumerate("down up north south west east".split()):
                 variant(f"box{i}", facing=side)
@@ -286,10 +312,19 @@ def main(states_path, mappings_path, java_path):
                 "dead_bush", "deadbush"
             )
             variants.append(f"{pot} minecraft:{plant} {state}")
+    out.with_name("frames.txt").write_text(
+        "\n".join(frames) + "\n", encoding="utf-8", newline="\n"
+    )
+    rows_items = out.with_name("items.txt").read_text(encoding="utf-8").split()[1::2]
+    aliases = repairs.items(blocks, {n.removeprefix("minecraft:") for n in rows_items})
+    out.with_name("item_names.txt").write_text(
+        "".join(f"{a} {b}\n" for a, b in aliases.items()), encoding="utf-8", newline="\n"
+    )
     out.with_name("redstone.bin").write_bytes(redstone(rows))
     out.with_name("variants.txt").write_text(
         "\n".join(variants) + "\n", encoding="utf-8", newline="\n"
     )
+    print("\n".join(lost))
     print(f"Mapped {len(table)} of {len(states)} states")
 
 

@@ -187,14 +187,16 @@ fn sync_chest(
     }
     Ok(())
 }
+/// Frames, the entity packets of this moment and the entity IDs given out so far.
+type Framing<'a> = (&'a mut crate::frames::Frames, &'a mut Vec<u8>, &'a mut u32);
 fn update(
     chunks: &mut Chunks,
     dust: &mut Dust,
     early: &mut crate::block_entity::Early,
+    frames: &mut Framing,
     w: &mut impl Write,
     c: &mut Cursor,
-    bulk: bool,
-    layer: u32,
+    (bulk, layer): (bool, u32),
 ) -> Result<bool> {
     let (x, y, z) = (c.sv()?, c.sv()?, c.sv()?);
     let id = c.uv()? as i32;
@@ -214,6 +216,10 @@ fn update(
     };
     if !(-4..20).contains(&(y >> 4)) {
         return Err(invalid("block update outside world height"));
+    }
+    if layer == 0 {
+        let (frames, out, next) = frames;
+        frames.block(out, next, [x, y, z], id)?;
     }
     let section = chunks
         .get((x >> 4, z >> 4))?
@@ -372,6 +378,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
     let mut early_respawn = None;
     let mut early = crate::block_entity::Early::default();
     let mut dust = Dust::default();
+    let mut frames = crate::frames::Frames::default();
     let info = brec::scan(input, |ms, id, body| {
         if !started && !awaiting.is_empty() {
             delay = ms;
@@ -394,8 +401,9 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
         }
         if id == 11 {
             let mut c = Cursor(body);
-            long(&mut c)?;
+            let unique = long(&mut c)?;
             actors.local = Some(long(&mut c)?);
+            actors.local_unique = Some(unique);
             if dim.is_some() {
                 return Err(invalid("multiple StartGame packets"));
             }
@@ -426,7 +434,9 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                 | 19
                 | 111
                 | 21
+                | 22
                 | 25
+                | 27
                 | 44
                 | 45
                 | 56
@@ -440,7 +450,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
             return Ok(());
         }
         // Old recordings can include ambient sounds and entity data during login.
-        if dim.is_none() && matches!(id, 39 | 123) {
+        if dim.is_none() && matches!(id, 27 | 39 | 123) {
             return Ok(());
         }
         let current = dim.ok_or_else(|| invalid("missing StartGame"))?;
@@ -466,38 +476,45 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
             25 | 123 if !started => {}
             25 => crate::effects::level(w, &mut c)?,
             123 => crate::effects::sound(w, &mut c, ms)?,
-            12 | 13 | 14 | 15 | 17 | 39 | 31 | 32 | 18 | 19 | 44 | 45 | 111 => {
+            27 if !started => {}
+            12 | 13 | 14 | 15 | 17 | 22 | 27 | 39 | 31 | 32 | 18 | 19 | 44 | 45 | 111 => {
                 actors.packet(&mut encoded, current, id, body)?
             }
             56 => {
                 let (x, y, z) = (c.sv()?, c.sv()?, c.sv()?);
                 let point = [x, y, z];
+                frames.contents(&mut encoded, c.0)?;
                 let mut attr = None;
                 crate::block_entity::labels(c.0, |p, label| {
                     if p == point {
                         attr = Some(label.to_owned())
                     }
                 })?;
-                let Some(label) = attr else { return Ok(()) };
-                let Some(section) = chunks.get((x >> 4, z >> 4))?.sections.get_mut(&(y >> 4))
-                else {
-                    early.remember(point, &label);
-                    return Ok(());
-                };
-                let index = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
-                let old = section.cell(index)?;
-                let Some(new) = crate::block_entity::variant(old, &label) else {
-                    // The block itself is still to come: until then air or water is there.
-                    early.remember(point, &label);
-                    return Ok(());
-                };
-                if new != old {
-                    section.edit(index, 0, (new, new))?;
-                    if started {
-                        send_block(w, point, new)?;
-                        sync_chest(&mut chunks, w, point, old, new)?;
-                    } else {
-                        sync_chest(&mut chunks, &mut std::io::sink(), point, old, new)?;
+                if let Some(label) = attr {
+                    let index = (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
+                    let mut change = None;
+                    if let Some(section) = chunks.get((x >> 4, z >> 4))?.sections.get_mut(&(y >> 4))
+                    {
+                        let old = section.cell(index)?;
+                        change = crate::block_entity::variant(old, &label).map(|new| (old, new));
+                        if let Some((old, new)) = change
+                            && new != old
+                        {
+                            section.edit(index, 0, (new, new))?;
+                        }
+                    }
+                    match change {
+                        // The block itself is still to come: until then air or water is there.
+                        None => early.remember(point, &label),
+                        Some((old, new)) if new != old => {
+                            if started {
+                                send_block(w, point, new)?;
+                                sync_chest(&mut chunks, w, point, old, new)?;
+                            } else {
+                                sync_chest(&mut chunks, &mut std::io::sink(), point, old, new)?;
+                            }
+                        }
+                        Some(_) => {}
                     }
                 }
             }
@@ -505,6 +522,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                 early = Default::default();
                 dust = Default::default();
                 actors.clear();
+                frames.clear();
                 let next = c.sv()?;
                 let mut pkt = vec![84];
                 spawn(next, &mut pkt)?;
@@ -574,6 +592,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                             *mask &= !(1u32 << offset);
                         }
                     }
+                    frames.section(&mut encoded, &mut actors.next, pos, &layers, nbt)?;
                     let mut data = vec![];
                     for layer in &layers {
                         unknown += layer
@@ -599,12 +618,11 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                         send_block(w, p, state)?
                     }
                 }
-                if !started {
-                    return Ok(());
-                }
-                for (x, z) in touched {
-                    let column = chunks.get((x, z))?;
-                    chunk(w, current, x, z, &column.sections, &column.biomes)?
+                if started {
+                    for (x, z) in touched {
+                        let column = chunks.get((x, z))?;
+                        chunk(w, current, x, z, &column.sections, &column.biomes)?
+                    }
                 }
             }
             21 | 172 => {
@@ -617,19 +635,17 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                 for layer in 0..if bulk { 2 } else { 1 } {
                     let n = if bulk { c.uv()? } else { 1 };
                     for _ in 0..n {
-                        let applied = if started {
-                            update(&mut chunks, &mut dust, &mut early, w, &mut c, bulk, layer)?
-                        } else {
-                            update(
-                                &mut chunks,
-                                &mut dust,
-                                &mut early,
-                                &mut std::io::sink(),
-                                &mut c,
-                                bulk,
-                                layer,
-                            )?
-                        };
+                        let mut nowhere = std::io::sink();
+                        let target: &mut dyn Write = if started { w } else { &mut nowhere };
+                        let applied = update(
+                            &mut chunks,
+                            &mut dust,
+                            &mut early,
+                            &mut (&mut frames, &mut encoded, &mut actors.next),
+                            &mut &mut *target,
+                            &mut c,
+                            (bulk, layer),
+                        )?;
                         if applied { updates += 1 } else { skipped += 1 }
                     }
                 }

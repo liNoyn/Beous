@@ -18,7 +18,7 @@ Beous はサーバーに、見えない**仮想カメラ**を置きます。カ�
 名前は Bedrock + Eous から。Eous は「ゼンレスゾーンゼロ」で、プロキシの代わりにホロウへ入るボンプです。
 
 > [!IMPORTANT]
-> Beous は**録画する** MOD です。録画は独自の [BREC1 形式](#録画ファイル)で書き出します。見られるリプレイにするには変換器が必要で、変換器はこのリポジトリに含まれていません。
+> Beous は [BREC1 形式](#録画ファイル)で録画します。付属の [Beous Convert プレビュー版](beous-convert/README.md) で録画済みの Bedrock 2225 ファイルを Java 26.3 向けの Flashback 形式に変換できます。単発なら `beous-convert input.brec replay.zip`、`/beous convert` の依頼を受けるには `beous-convert watch records replays` を実行してください。録画の原本は保管してください。
 
 ## 目次
 

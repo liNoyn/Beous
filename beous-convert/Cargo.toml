@@ -1,0 +1,6 @@
+[package]
+name = "beous-convert"
+version = "0.2.3"
+edition = "2024"
+
+[dependencies]

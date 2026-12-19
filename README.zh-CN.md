@@ -18,7 +18,7 @@ Beous 在服务器中放置看不见的**虚拟摄像机**。摄像机通过一�
 名称来自 Bedrock + Eous。Eous 是《绝区零》中代替绳匠进入空洞的邦布。
 
 > [!IMPORTANT]
-> Beous 只负责**录制**。录像以自有的 [BREC1 格式](#录像文件)写出；要得到可观看的回放需要转换器，本仓库不包含转换器。
+> Beous 使用 [BREC1 格式](#录像文件)录制。独立工具 [Beous Convert 预览版](beous-convert/README.md) 可将已完成的基岩版 2225 录像转换为 Java 版 26.3 的 Flashback 回放。运行 `beous-convert input.brec replay.zip` 转换单个文件，或运行 `beous-convert watch records replays` 处理 `/beous convert` 请求。请保留原始录像。
 
 ## 目录
 

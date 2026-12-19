@@ -18,7 +18,7 @@ Beous puts invisible **virtual cameras** into the server. A camera logs in like 
 The name is Bedrock + Eous, the Bangboo of Zenless Zone Zero that goes into the Hollows on a Proxy's behalf.
 
 > [!IMPORTANT]
-> Beous **records**. It writes recordings in its own [BREC1 format](#recordings); turning them into a watchable replay needs a converter, which is not part of this repository.
+> Beous records in [BREC1 format](#recordings). The standalone [Beous Convert preview](beous-convert/README.md) converts completed Bedrock 2225 recordings to Flashback for Java 26.3. Run `beous-convert input.brec replay.zip` or start `beous-convert watch records replays` to handle `/beous convert` requests. Keep your originals.
 
 ## Table of Contents
 

@@ -35,7 +35,8 @@ fn bare(state: u16) -> bool {
             .iter()
             .all(|&(.., place)| (state - WIRE) / place % 3 == NONE)
 }
-fn cell(chunks: &mut Chunks, [x, y, z]: Pos) -> Result<u16> {
+/// The block at a place, or air where nothing has been recorded.
+pub fn cell(chunks: &mut Chunks, [x, y, z]: Pos) -> Result<u16> {
     let key = (x >> 4, z >> 4);
     if !chunks.contains(key) {
         return Ok(0);
@@ -44,6 +45,16 @@ fn cell(chunks: &mut Chunks, [x, y, z]: Pos) -> Result<u16> {
         return Ok(0);
     };
     section.cell(index([x, y, z]))
+}
+pub fn put(chunks: &mut Chunks, p: Pos, state: u16) -> Result<()> {
+    if let Some(section) = chunks
+        .get((p[0] >> 4, p[2] >> 4))?
+        .sections
+        .get_mut(&(p[1] >> 4))
+    {
+        section.edit(index(p), 0, (state, state))?;
+    }
+    Ok(())
 }
 fn index([x, y, z]: Pos) -> usize {
     (((y & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize
@@ -146,13 +157,7 @@ impl Dust {
         if new == old {
             return Ok(None);
         }
-        if let Some(section) = chunks
-            .get((p[0] >> 4, p[2] >> 4))?
-            .sections
-            .get_mut(&(p[1] >> 4))
-        {
-            section.edit(index(p), 0, (new, new))?;
-        }
+        put(chunks, p, new)?;
         Ok(Some(new))
     }
     // The dust whose connections can depend on the block at p.

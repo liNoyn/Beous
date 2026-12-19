@@ -79,7 +79,7 @@ impl State {
                         .or_default()
                         .insert(400 + u16::from(slot), encoded.to_vec());
                 }
-                2 | 34 | 123 | 127 => {}
+                2 | 25 | 34 | 123 | 127 => {}
                 id => return Err(invalid(format!("unclassified entity packet {id}"))),
             }
         }

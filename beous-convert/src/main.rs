@@ -18,6 +18,8 @@ mod json;
 mod light;
 mod mapping;
 mod requests;
+mod sounds;
+mod stacked;
 mod store;
 mod terrain;
 use std::{collections::BTreeMap, path::Path};
@@ -71,7 +73,7 @@ fn inspect(path: &Path) -> brec::Result<()> {
     );
     Ok(())
 }
-const USAGE: &str = "Beous Convert 0.2.4 preview (Bedrock 2225 -> Java 777)
+const USAGE: &str = "Beous Convert 0.2.5 preview (Bedrock 2225 -> Java 777)
   beous-convert [convert] INPUT.brec OUTPUT.zip
   beous-convert inspect INPUT.brec [...]
   beous-convert requests|watch RECORDS OUTPUT_DIR";

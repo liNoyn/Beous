@@ -100,7 +100,7 @@ fn snapshot(body: &[u8]) -> Result<(i32, Vec<u8>, Vec<u8>)> {
     action(&mut snap, 2, &local)?;
     Ok((dim, h, snap))
 }
-use crate::{cache::Section, dust::Dust, store::Chunks};
+use crate::{cache::Section, dust::Dust, effects::Effects, stacked, store::Chunks};
 fn chunk(
     w: &mut impl Write,
     dim: i32,
@@ -243,6 +243,7 @@ fn update(
         dust.note([x, y, z], state);
     }
     let state = dust.connect(chunks, [x, y, z])?.unwrap_or(state);
+    let state = stacked::join(chunks, [x, y, z])?.unwrap_or(state);
     send_block(w, [x, y, z], state)?;
     sync_chest(chunks, w, [x, y, z], old, state)?;
     for p in dust.around([x, y, z]) {
@@ -250,11 +251,17 @@ fn update(
             send_block(w, p, state)?;
         }
     }
+    for p in stacked::beside([x, y, z]) {
+        if let Some(state) = stacked::join(chunks, p)? {
+            send_block(w, p, state)?;
+        }
+    }
     Ok(true)
 }
-fn advance(w: &mut impl Write, tick: &mut u32, target: u32) -> Result<()> {
+fn advance(w: &mut impl Write, effects: &mut Effects, tick: &mut u32, target: u32) -> Result<()> {
     while *tick < target {
         action(w, 3, &[])?;
+        effects.tick(w)?;
         *tick += 1
     }
     Ok(())
@@ -265,6 +272,7 @@ struct Segments {
     prefix: Vec<u8>,
     respawn: Vec<u8>,
     day: crate::daylight::Daylight,
+    effects: Effects,
     actors: crate::checkpoint::State,
     start: u32,
     base_size: u32,
@@ -289,6 +297,7 @@ impl Segments {
             prefix: vec![],
             respawn: vec![],
             day: Default::default(),
+            effects: Default::default(),
             actors: Default::default(),
             start: 0,
             base_size: 0,
@@ -333,6 +342,7 @@ impl Segments {
         spool.write_all(&self.prefix)?;
         spool.write_all(&self.respawn)?;
         self.day.write(&mut spool, self.start.saturating_mul(50))?;
+        self.effects.weather(&mut spool)?;
         for (x, z) in chunks.keys() {
             let column = chunks.get((x, z))?;
             if !column.sections.is_empty() {
@@ -436,6 +446,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                 | 21
                 | 22
                 | 25
+                | 26
                 | 27
                 | 44
                 | 45
@@ -459,7 +470,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
             started = true;
         }
         if started {
-            advance(w, &mut tick, ms / 50)?;
+            advance(w, &mut segments.effects, &mut tick, ms / 50)?;
             segments.rotate(w, tick, current, &mut chunks)?;
         }
         early.advance(tick);
@@ -473,9 +484,11 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
             }
             brec::FIXED_READY => crate::actors::fixed_camera(&mut encoded, current, body)?,
             brec::UPSTREAM_INPUT => crate::actors::local_input(&mut encoded, current, body)?,
-            25 | 123 if !started => {}
-            25 => crate::effects::level(w, &mut c)?,
-            123 => crate::effects::sound(w, &mut c, ms)?,
+            25 if !started => segments.effects.forecast(&mut c)?,
+            26 | 123 if !started => {}
+            25 => segments.effects.level(w, &mut c, ms)?,
+            26 => crate::effects::lid(w, &mut c, |p| crate::dust::cell(&mut chunks, p))?,
+            123 => crate::sounds::event(w, &mut c, ms, |p| crate::dust::cell(&mut chunks, p))?,
             27 if !started => {}
             12 | 13 | 14 | 15 | 17 | 22 | 27 | 39 | 31 | 32 | 18 | 19 | 44 | 45 | 111 => {
                 actors.packet(&mut encoded, current, id, body)?
@@ -529,7 +542,9 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                 pkt.push(3);
                 if started {
                     action(w, 1, &pkt)?;
+                    segments.effects.weather(w)?;
                 }
+                segments.effects.leave();
                 segments.actors.reset();
                 segments.respawn.clear();
                 action(&mut segments.respawn, 1, &pkt)?;
@@ -545,6 +560,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
             }
             58 | 174 => {
                 let mut touched = std::collections::BTreeSet::new();
+                let mut ends = std::collections::BTreeSet::new();
                 let column = if id == 58 {
                     let key = (c.sv()?, c.sv()?);
                     if c.sv()? != current {
@@ -603,6 +619,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                     }
                     let mut cells = java::states(&layers);
                     crate::block_entity::apply(pos, nbt, &mut cells)?;
+                    stacked::section([pos.x, pos.y, pos.z], &mut cells, &mut ends);
                     dust.section([pos.x, pos.y, pos.z], &cells);
                     java::encode(&cells, &mut data);
                     chunks.get(key)?.sections.insert(pos.y, Section::new(data));
@@ -611,6 +628,12 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
                 })?;
                 if let Some(key) = column {
                     chunks.get(key)?.biomes = biomes;
+                }
+                // The sections over and under may have come earlier.
+                for end in ends {
+                    for p in stacked::beside(end).into_iter().chain([end]) {
+                        stacked::join(&mut chunks, p)?;
+                    }
                 }
                 // Dust may hang together with what has just arrived, on both sides of the border.
                 for (p, state) in dust.arrived(&mut chunks, &touched)? {
@@ -687,7 +710,7 @@ fn timeline(input: &Path, w: &mut Zip) -> Result<(u32, crate::events::Recording,
         .saturating_sub(delay)
         .div_ceil(50)
         .max(tick + 1);
-    advance(w, &mut tick, duration)?;
+    advance(w, &mut segments.effects, &mut tick, duration)?;
     eprintln!("{updates} block updates, {skipped} skipped, {unknown} unknown palette entries");
     eprintln!("{} unsupported entity spawns", actors.skipped);
     eprintln!("{} unknown item stacks", actors.items.unknown);

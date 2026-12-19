@@ -32,11 +32,12 @@ Beous の録画先を第1引数、ZIPの出力フォルダーを第2引数に指
 - UpdateBlock、UpdateSubChunkBlocks、次元変更、プレイヤー、モブ、乗り物、絵画、額縁の出現・移動・消滅、追従時のPlayerAuthInputの位置を扱います。移動入力はクライアントの予測です。
 - 表にないブロック（カスタムブロックなど）は初期地形で空気として扱い、その更新はスキップします。水没の初期状態と第2層の更新は一部対応しています。LevelChunk、SubChunk、BlockEntityDataからベッドの色、チェストの左右、頭蓋骨の回転、シュルカーボックスの向き、植木鉢の中身、旗の色を一部復元します。看板の文字、旗の模様、永続パレット、クライアントキャッシュが必要な地形には未対応です。欠けた地形は空気として表示されることがあり、リクエストしたセクションが未受信の場合は警告を出します。
 - バイオームは4×4×4セルの多数決で変換し、不明な場合は次元別の既定値を使います。天光とブロック光をチャンク単位で推定するため、形状やチャンク境界で差が出ます。
-- 装備とドロップアイテムは種類と個数を扱います。エンチャントや耐久値、スキン、全持ち物、チャット、リソースパックは未対応です。腕振り、しゃがみ、ブロック破壊、設置音などを一部変換します。すべての効果音やパーティクル、エンティティ固有情報は再現できません。
+- 装備とドロップアイテムは種類と個数を扱います。エンチャントや耐久値、スキン、全持ち物、チャット、リソースパックは未対応です。腕振り、しゃがみ、ダメージ、ブロックのひび割れ、チェストのふた、天気、効果音などを変換します。パーティクルは爆発など一部だけです。playsoundコマンドの音、モブの子供や羊の色などの固有情報は再現しません。
 - 再生時刻は50ms単位です。追従録画ではスポーン通知と最初の地形を待ちます。開始後に配置する固定カメラでは fixed_ready までを初期状態に反映し、fixed_paused から fixed_resumed までの時間を除きます。録画内の昼夜の時刻も SyncWorldClocks から変換します。原則1時間または未圧縮の時系列データ256MiBごとに次のパケットで区切り、地形・エンティティなどのシーク用スナップショットを入れます。環境変数 `BEOUS_SEEK_SECONDS` で間隔を秒単位の正整数で指定できます。
 - 地形キャッシュは既定で1024チャンクです。`BEOUS_CACHE_CHUNKS` で変更できます。古い地形やスナップショットは一時ファイルを使うので、長時間の変換には十分な空き容量が必要です。
 - 固定ハフマン符号のDEFLATEで圧縮します。ZIP64はファイルの位置と件数に対応しますが、各区間はスナップショット込みで未圧縮2GiB未満に制限されます。広い範囲を移動する録画ではスナップショットと再生時のメモリ使用量が増えます。
-- 実録画14本・27区間で [Flashback 0.43.6 の ReplayReader](https://github.com/Moulberry/Flashback/tree/bf046b763ddf466bdc1b6d9c6cc7ba06e527f3e2) によるアクションの読み取りと、Java版26.3のパケットデコードを別々に確認しました。ゲーム内の描画や操作は未確認です。原本を残してください。
+- 実録画14本・27区間で [Flashback 0.43.6 の ReplayReader](https://github.com/Moulberry/Flashback/tree/bf046b763ddf466bdc1b6d9c6cc7ba06e527f3e2) によるアクションの読み取りと、Java版26.3のパケットデコードを別々に確認しました。原本を残してください。
+- 0.2.5 は Java版26.3 と Flashback 0.50.0 のゲーム内でも再生し、ツタ、ドア、雷雨、額縁、ボート、熱帯魚、シュルカーボックスのふた、効果音を確かめました。絵画は実録画ではなく、作成したパケットで確かめています。
 
 ## 開発時の検証
 
@@ -90,13 +91,21 @@ python -X utf8 tools/check_connections.py .\target\release\beous-convert.exe blo
 - アイテム名の違いを補い、ベッドと旗は色を区別します。雪ブロック、丸石の階段、ネザーレンガは別のアイテムになりません。
 - 銅のゴーレム像のポーズ、音符ブロックの既定値、まだらの森のバイオームに対応しました。
 
+0.2.5で変わった点:
+
+- 効果音を22種類から約470種類に増やしました。ドア、ボタン、柵のゲートなどは素材ごとの音、音符ブロックは楽器と高さ、モブはそれぞれの声を使います。Javaにない音は出ません。
+- 雨と雷雨、掘っている間のひび割れ、チェスト・エンダーチェスト・シュルカーボックスのふたの開閉、ダメージの赤い点滅と音、死亡の動き、爆発の煙を再現します。
+- ドアは上下の状態をそろえます。以前は開けても上半分が閉じたままになることや、上下で向きが違うことがありました。
+- コンブ、洞窟のツタ、しだれツタ、ねじれツタは、途中の部分と先端を描き分けます。
+- 雪の下の草ブロック、ポドゾル、菌糸の側面が白くなります。
+
 ## 対応表の出典と再生成
 
 - [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data/tree/0472b895985a7be903a86dfd8ce814c1edb8d8d2) のBedrock 1.26.60用 blockStates.json と1.26.30用 blocksB2J.json を使用しました。後者は1.26.60の dataPaths.json が参照する版です。ライセンス表示は [NOTICE](NOTICE) にあります。
 - [Beousの既存Java版ブロック状態表](https://github.com/liNoyn/Beous/blob/d4fe9782586bde0b9fabae1bbe4c536a89ce352c/converter/tools/data/java_blockstates_26_3.tsv.gz) と照合し、名前や状態の差を補正して対応表を作ります。入力3ファイルのSHA-256をスクリプトで検査します。
 - Python 3.11以降で `python tools/mappings.py blockStates.json blocksB2J.json java_blockstates_26_3.tsv.gz` を実行すると data/blocks.bin、data/fluid.bin、data/variants.txt、data/redstone.bin、data/frames.txt、data/item_names.txt が再生成されます。上の表に足りない状態やアイテム名の規則は tools/repairs.py にあります。
 - エンティティとアイテムのIDは26.3のレジストリから取得します。上記のクラスパスで `java -cp $cp tools/DumpEntities.java data/entities.txt data/items.txt` を実行してください。
-- 同じクラスパスで `java -cp $cp tools/DumpSounds.java data` を実行するとブロックごとの光源・遮光データ、効果音とサウンドID表を更新できます。
+- 同じクラスパスで `java -cp $cp tools/DumpSounds.java data` を実行するとブロックごとの光源・遮光データ、効果音とサウンドID表、開閉するブロックの表 data/moving.txt を更新できます。Bedrockの効果音との対応 data/sound_events.txt は `python tools/sound_events.py` で作ります。
 - 同じクラスパスで `java -cp $cp tools/DumpBlockEntities.java data` を実行すると、ブロックエンティティの種別の表 data/block_entities.bin を更新できます。
 
 - バイオームIDは [BedrockData の biome_id_map.json](https://github.com/pmmp/BedrockData/blob/bdb44a48fb6beffb6e9f6864f06d2232eb62b6a3/biome_id_map.json) と、上記のクラスパスで `java -cp $cp tools/CheckPackets.java --biomes` が出力するJava版レジストリを照合しています。絵画の一覧 data/paintings.txt は同じツールの `--paintings data/paintings.txt` で出力します。

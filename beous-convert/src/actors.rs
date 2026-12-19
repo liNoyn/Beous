@@ -69,7 +69,7 @@ fn type_id(name: &str) -> Option<u32> {
         })
 }
 /// The Java name of an entity; `variant` is the wood of a boat.
-fn java_name(kind: &str, variant: i64) -> String {
+pub fn java_name(kind: &str, variant: i64) -> String {
     let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
     if matches!(kind, "boat" | "chest_boat") {
         let woods =
@@ -105,6 +105,8 @@ fn java_name(kind: &str, variant: i64) -> String {
     }
     .to_owned()
 }
+/// minecraft:generic among the damage types.
+const DAMAGE: u8 = 18;
 /// Metadata that decides what an entity is drawn as.
 #[derive(Default)]
 struct Look {
@@ -195,16 +197,28 @@ impl Actors {
             return self.painting(w, &mut c);
         }
         if id == 27 {
-            // The bite of evoker fangs: without it they are not drawn.
             let rid = long(&mut c)?;
-            if let Some(a) = self.by_runtime.get(&rid)
-                && a.fangs
-                && c.byte()? == 4
-            {
-                let mut p = vec![34];
-                p.extend(a.id.to_be_bytes());
-                p.push(4);
-                action(w, 1, &p)?;
+            let (id, fangs) = match self.by_runtime.get(&rid) {
+                Some(a) => (a.id, a.fangs),
+                None if Some(rid) == self.local => (1, false),
+                None => return Ok(()),
+            };
+            match c.byte()? {
+                // Hurt: the red flash and the sound. What did it is not known.
+                2 => {
+                    let mut p = vec![25];
+                    var(id, &mut p);
+                    p.extend([DAMAGE, 0, 0, 0]);
+                    action(w, 1, &p)?;
+                }
+                // Death, and the bite of evoker fangs: without it they are not drawn.
+                event @ (3 | 4) if event == 3 || fangs => {
+                    let mut p = vec![34];
+                    p.extend(id.to_be_bytes());
+                    p.push(event);
+                    action(w, 1, &p)?;
+                }
+                _ => {}
             }
             return Ok(());
         }

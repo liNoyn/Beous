@@ -1,10 +1,10 @@
-# Beous Convert（開発中）
+# Beous Convert (in development)
 
-BREC1（Bedrock 2225）の録画を Java 26.3（777、データ版5023）の Flashback 形式に直接変換する実験用CLIです。Rust標準ライブラリだけでビルドできます。実行時にJava、Python、ViaProxy、ViaBedrock、ネットワーク接続は使いません。
+An experimental command-line tool that converts BREC1 recordings (Bedrock protocol 2225) directly to Flashback replays for Java 26.3 (protocol 777, data version 5023). It builds with the Rust standard library alone. Running it needs no Java, Python, ViaProxy, ViaBedrock or network connection.
 
-## 使い方
+## Usage
 
-配布版は展開したフォルダーで `.\beous-convert.exe recording.brec replay.zip` を実行します。ソースからビルドする場合はこのフォルダーで次のコマンドを使用します。
+With a packaged build, run `.\beous-convert.exe recording.brec replay.zip` in the extracted folder. To build from source, run these in this folder:
 
 ```powershell
 cargo build --locked --release --offline
@@ -12,36 +12,49 @@ cargo build --locked --release --offline
 .\target\release\beous-convert.exe convert recording.brec replay.zip
 ```
 
-出力先には新しいファイル名を指定してください。既存ファイルは上書きしません。録画の途中切れ、GAP、ENDの欠落は変換エラーになります。録画にはプレイヤー名、UUID、行動履歴が含まれることがあります。出力を共有する際は注意してください。
+Give a new file name for the output: existing files are never overwritten. A recording that is cut off, contains a GAP or has no END is an error. Recordings can contain player names, UUIDs and what players did, so take care when you share the output.
 
-出力先が `.zip` で終わらない場合はフォルダーとして扱い、録画の題名をファイル名にします（同名があれば ` (2)` を付けます）。プロキシ経由でサーバーを移った録画は、出力先にフォルダーを指定してください。`<録画名>/1-hub.zip`、`<録画名>/2-s1.zip` のように、接続ごとのリプレイを作ります。
+An output that does not end in `.zip` is taken as a folder, and the file is named after the recording's title (with ` (2)` added if that name is taken). For a proxy recording in which the player changed servers, give a folder: each connection becomes a replay of its own, such as `<recording>/1-hub.zip` and `<recording>/2-s1.zip`.
 
-## サーバーの変換依頼を処理する
+## Handling conversion requests from a server
 
-Beous またはプロキシの録画先を第1引数、ZIPの出力フォルダーを第2引数に指定します。下の例では現在のフォルダー内の records と replays を使います。実際の設定に合わせて変更してください。
+The first argument is the folder Beous or the proxy records into, the second is the folder for the ZIP files. This example uses `records` and `replays` in the current folder; change them to match your setup.
 
 ```powershell
 .\beous-convert.exe watch .\records .\replays
 ```
 
-録画を停止してゲーム内で `/beous convert` （プロキシでは `/replay convert`）を実行してください。頼まれた録画だけを変換し、自動では変換しません。常駐中は2秒ごとに新しい依頼を確認し、上と同じ名前のつけ方で出力します。変わっていない録画をもう一度頼むと、作り直さずに同じリプレイを答えます。作り直すには、出力先のファイルを消してから頼んでください。`/beous list` で処理状況を確認できます。処理が終わってから Ctrl+C で終了してください。起動時点の依頼だけを処理して終了する場合は `watch` を `requests` に変更します。
+Stop a recording and run `/beous convert` in game (`/replay convert` on the proxy). Only requested recordings are converted; nothing is converted automatically. While it runs, it looks for new requests every 2 seconds and names the output as described above. Asking again for a recording that has not changed returns the same replay without converting it again; to convert it again, delete the output file first. `/beous list` shows the progress. Stop it with Ctrl+C once it is idle. To handle only the requests that exist at startup and then exit, use `requests` instead of `watch`.
 
-録画フォルダーの中の .brec が対象です。`chunks/<カメラ名>/` の録画は、出力先でも同じ場所に置きます。信頼できるローカルフォルダーを使用してください。処理結果は `.convert/results/<依頼ID>.json`、稼働状況は `.convert/status.json` に書き込み、処理済みの依頼ファイルを削除します。録画ごとの結果は出力先の `autoconvert-state.json` に残ります。形式は kurumin-server/BrecConverter の autoconvert.py と同じで、BOTや管理画面からそのまま読めます。失敗時は端末のエラーを確認し、原因を解消して再依頼してください。録画自体は削除しません。
+It works on the .brec files in the recordings folder. Recordings in `chunks/<camera>/` go to the same place in the output folder. Use local folders you trust. Results are written to `.convert/results/<request id>.json` and the current state to `.convert/status.json`, and requests that have been handled are deleted. The result for each recording is kept in `autoconvert-state.json` in the output folder. The formats are those of autoconvert.py in kurumin-server/BrecConverter, so bots and admin panels can read them unchanged. If a conversion fails, check the error in the terminal, fix the cause and request it again. Recordings are never deleted.
 
-## 実装と制限
+## Load
 
-- BREC1をレコード単位で読み、LevelChunkとSubChunkのブロック層からJava用のセクションを生成します。inspectは実際に参照されたセルを集計し、convertの未知パレット数は未使用の要素も含みます。
-- UpdateBlock、UpdateSubChunkBlocks、次元変更、プレイヤー、モブ、乗り物、絵画、額縁の出現・移動・消滅、追従時のPlayerAuthInputの位置を扱います。移動入力はクライアントの予測です。
-- 表にないブロック（カスタムブロックなど）は初期地形で空気として扱い、その更新はスキップします。水没の初期状態と第2層の更新は一部対応しています。LevelChunk、SubChunk、BlockEntityDataからベッドの色、チェストの左右、頭蓋骨の回転、シュルカーボックスの向き、植木鉢の中身、旗の色を一部復元します。看板の文字、旗の模様、永続パレット、クライアントキャッシュが必要な地形には未対応です。欠けた地形は空気として表示されることがあり、リクエストしたセクションが未受信の場合は警告を出します。
-- バイオームは4×4×4セルの多数決で変換し、不明な場合は次元別の既定値を使います。天光とブロック光をチャンク単位で推定するため、形状やチャンク境界で差が出ます。
-- 装備とドロップアイテムは種類と個数を扱います。エンチャントや耐久値、スキン、全持ち物、チャット、リソースパックは未対応です。腕振り、しゃがみ、ダメージ、ブロックのひび割れ、チェストのふた、天気、効果音などを変換します。パーティクルは爆発など一部だけです。playsoundコマンドの音、モブの子供や羊の色などの固有情報は再現しません。
-- 再生時刻は50ms単位です。追従録画ではスポーン通知と最初の地形を待ちます。開始後に配置する固定カメラでは fixed_ready までを初期状態に反映し、fixed_paused から fixed_resumed までの時間を除きます。録画内の昼夜の時刻も SyncWorldClocks から変換します。原則1時間または未圧縮の時系列データ256MiBごとに次のパケットで区切り、地形・エンティティなどのシーク用スナップショットを入れます。環境変数 `BEOUS_SEEK_SECONDS` で間隔を秒単位の正整数で指定できます。
-- 地形キャッシュは既定で1024チャンクです。`BEOUS_CACHE_CHUNKS` で変更できます。古い地形やスナップショットは一時ファイルを使うので、長時間の変換には十分な空き容量が必要です。
-- 固定ハフマン符号のDEFLATEで圧縮します。ZIP64はファイルの位置と件数に対応しますが、各区間はスナップショット込みで未圧縮2GiB未満に制限されます。広い範囲を移動する録画ではスナップショットと再生時のメモリ使用量が増えます。
-- 実録画14本・27区間で [Flashback 0.43.6 の ReplayReader](https://github.com/Moulberry/Flashback/tree/bf046b763ddf466bdc1b6d9c6cc7ba06e527f3e2) によるアクションの読み取りと、Java版26.3のパケットデコードを別々に確認しました。原本を残してください。
-- 0.2.5 は Java版26.3 と Flashback 0.50.0 のゲーム内でも再生し、ツタ、ドア、雷雨、額縁、ボート、熱帯魚、シュルカーボックスのふた、効果音を確かめました。絵画は実録画ではなく、作成したパケットで確かめています。
+Conversion uses one CPU thread. Measured with 0.3.0 on Windows, on a machine with 12 hardware threads:
 
-## 開発時の検証
+| Length | Size | Terrain sections | Time | Peak memory |
+|---|---|---|---|---|
+| 40 min | 80 MB | 8,064 | 1.4 s | 47 MB |
+| 6 h | 112 MB | 4,181 | 3.2 s | 34 MB |
+| 6 h | 133 MB | 10,263 | 6.7 s | 74 MB |
+| 2 min 50 s | 107 MB | 49,430 | 7.8 s | 85 MB |
+
+The amount of terrain matters more than the length. There is no live conversion: a recording is converted after it has been stopped.
+
+## Implementation and limits
+
+- BREC1 is read record by record, and Java sections are built from the block layers of LevelChunk and SubChunk. `inspect` counts the cells that are actually used; the number of unknown palette entries reported by `convert` includes unused entries.
+- Handles UpdateBlock, UpdateSubChunkBlocks and dimension changes; players, mobs, vehicles, paintings and item frames appearing, moving and disappearing; and, when following a player, the position in PlayerAuthInput. Movement input is the client's prediction.
+- Blocks missing from the table, such as custom blocks, are treated as air in the initial terrain, and updates to them are skipped. Initial waterlogging and updates to the second layer are partly supported. Bed colours, chest halves, skull rotation, shulker box facing, flower pot contents and banner colours are partly restored from LevelChunk, SubChunk and BlockEntityData. Sign text, banner patterns, persistent palettes and terrain that needs the client cache are not supported. Missing terrain can show as air, and there is a warning when a requested section never arrived.
+- Biomes are converted by majority in cells of 4×4×4, with a default for each dimension when unknown. Sky and block light are estimated per chunk, so they can differ with shape and at chunk borders.
+- Equipment and dropped items keep their type and count. Enchantments, durability, skins, full inventories, chat and resource packs are not supported. Arm swings, sneaking, damage, block cracks, chest lids, weather and sound effects are converted. Only some particles are, such as explosions. Sounds from the playsound command and details such as baby mobs and sheep colours are not reproduced.
+- Playback time is in steps of 50 ms. A follow recording waits for the spawn notice and the first terrain. For a fixed camera placed after the start, everything up to `fixed_ready` goes into the initial state, and the time from `fixed_paused` to `fixed_resumed` is left out. The time of day is converted from SyncWorldClocks. The replay is normally split at the next packet after every hour or every 256 MiB of uncompressed timeline data, with a snapshot of terrain and entities for seeking. The environment variable `BEOUS_SEEK_SECONDS` sets the interval as a positive whole number of seconds.
+- The terrain cache holds 1024 chunks by default; change it with `BEOUS_CACHE_CHUNKS`. Older terrain and snapshots go to temporary files, so long conversions need enough free disk space.
+- Output is compressed with fixed-Huffman DEFLATE. ZIP64 is supported for file offsets and counts, but each segment, snapshot included, must stay below 2 GiB uncompressed. Recordings that move over a large area need larger snapshots and more memory during playback.
+- For 14 real recordings with 27 segments, the actions were read with [Flashback 0.43.6's ReplayReader](https://github.com/Moulberry/Flashback/tree/bf046b763ddf466bdc1b6d9c6cc7ba06e527f3e2), and the packets were separately decoded with Java 26.3. Keep the original recordings.
+- 0.2.5 was also played in game with Java 26.3 and Flashback 0.50.0, checking vines, doors, thunderstorms, item frames, boats, tropical fish, shulker box lids and sounds. Paintings were checked with packets made for the test, not with a real recording.
+
+## Checks during development
 
 ```powershell
 cargo test --locked --offline
@@ -49,72 +62,73 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-任意でJDK 25とJava版26.3の公式サーバー配布物を使用し、ゲームのデコーダーで出力を読み直せます。以下は作業用の空フォルダーで実行します。サーバーを起動する必要はありません。
+Optionally, with JDK 25 and the official Java 26.3 server, the output can be read back with the game's own decoder. Run this in an empty working folder. The server does not need to be started.
 
 ```powershell
 jar xf server.jar META-INF/libraries META-INF/versions
 $cp = (Get-ChildItem META-INF -Recurse -Filter *.jar).FullName -join ';'
-java -cp $cp <コンバーターのパス>/tools/CheckPackets.java replay.zip
+java -cp $cp <path to the converter>/tools/CheckPackets.java replay.zip
 ```
 
-### kurumin-server 版と比較する
+### Comparing with the kurumin-server version
 
-開発用の `tools/compare.py` は [kurumin-server/BrecConverter](https://github.com/kurumin-server/BrecConverter/tree/86aa16076f8b83cac15a58fdefae8dff074978dc) のPython読み取りツールを使います。両方で同じ .brec を同じファイル名のZIPに変換してから、次のように実行してください。比較用のリポジトリは別途用意してください。通常の変換には不要です。
+The development tool `tools/compare.py` uses the Python readers of [kurumin-server/BrecConverter](https://github.com/kurumin-server/BrecConverter/tree/86aa16076f8b83cac15a58fdefae8dff074978dc). Convert the same .brec with both, to ZIP files with the same name, and then run the command below. You need your own copy of that repository; normal conversion does not use it.
 
 ```powershell
-python -X utf8 tools/compare.py <BrecConverterのパス> <Beous出力フォルダー> <比較元のZIP> [比較元のZIP ...]
+python -X utf8 tools/compare.py <path to BrecConverter> <Beous output folder> <ZIP to compare with> [more ZIP files ...]
 ```
 
-結果は1ファイルにつき1行のJSONです。各チャンク座標の最後のブロック状態、最後に残るエンティティの種類別の数（active）、各tick末のカメラ座標の距離（小数第4位に丸め）、再生tick数を比較します。後続のシーク用スナップショットは重複を避けるため除外します。照明、音声、カメラの角度、全エンティティの軌跡、ゲーム内描画の一致は判定しません。
+The result is one line of JSON per file. It compares the last block states at each chunk position, the number of entities of each type left at the end (`active`), the distance between camera positions at the end of each tick (rounded to 4 decimal places) and the number of ticks. Later seek snapshots are left out to avoid counting things twice. It does not judge lighting, sound, camera angles, the paths of all entities or what the game draws.
 
-### シュルカーボックス、チェスト、レッドストーンの回帰テスト
+### Regression test for shulker boxes, chests and redstone
 
 ```powershell
-python -X utf8 tools/check_connections.py .\target\release\beous-convert.exe blockStates.json <BrecConverterのパス>
+python -X utf8 tools/check_connections.py .\target\release\beous-convert.exe blockStates.json <path to BrecConverter>
 ```
 
-テスト用のBREC1を一時フォルダーに生成し、変換後のZIPを比較用リーダーで読みます。シュルカー17種類の6方向、通常・トラップ・銅のチェストの4方向、チャンク境界、単独チェスト、片側の破壊と酸化、水中のシュルカー、全1,296通りのレッドストーン状態、通電・消灯、シーク後の状態を検査します。
+It writes BREC1 test files to a temporary folder and reads the converted ZIP files with the comparison reader. It covers the 17 shulker boxes in 6 directions; normal, trapped and copper chests in 4 directions; chunk borders; single chests; breaking and oxidising one half; shulker boxes in water; all 1,296 redstone states; power turning on and off; and the state after seeking.
 
-シュルカーの向きとチェストの結合は更新時にも維持します。設置に先行して届いた向き・結合情報は2 tickまで保持します。インベントリの中身は含めません。
+Shulker box facing and chest pairs are also kept through updates. Facing and pairing that arrive before the block is placed are held for up to 2 ticks. Inventory contents are not included.
 
-0.2.3で変わった点:
+## Changes
 
-- 銅のチェスト（8種類）も単独・左右の半分を正しく区別します。片側だけ酸化やワックスが進んでいる間も結合を保ちます。
-- 録画中に水中へ設置されたシュルカーの向きを失いません。
-- 看板、旗、頭蓋骨、飾り壺、エンダーチェスト、ベルなど、Javaがブロックエンティティとして描くブロックの種別と位置をすべてチャンクに出力します。看板の文字や旗の模様などの中身は含めません。
-- どの方向にも接続のないレッドストーンは、周りのブロックからJavaの規則で接続を計算します。BDSは最後に置かれたワイヤーをこの状態で送ることがあるためです。接続のあるワイヤーは録画の状態のまま使用します。
+0.2.3:
 
-0.2.4で変わった点:
+- Copper chests (8 kinds) are told apart as single, left or right. A pair stays joined while only one half has oxidised or been waxed further.
+- Shulker boxes placed in water during the recording keep their facing.
+- The type and position of every block that Java draws as a block entity (signs, banners, skulls, decorated pots, ender chests, bells and so on) are written to the chunks. Contents such as sign text and banner patterns are not.
+- Redstone wire without any connection gets its connections from the surrounding blocks by Java's rules, because BDS can send the last wire placed in that state. Wire with connections is used as recorded.
 
-- Bedrock 2225の全23,960ブロック状態に変換先があります。以前は6,365状態（ポプラの木材、羊毛とコンクリートのハーフブロック、吊り看板、育ち途中のビートルート・ウツボカズラ・トーチフラワー、竹やトリップワイヤーの一部など）が空気になっていました。Javaにない教育版のブロックは近い見た目のブロックで代用します。
-- 額縁と輝く額縁をエンティティとして出力し、中のアイテムと回転も再現します。地図の絵は出ません。
-- 絵画、ボートとイカダ（全種類）、熱帯魚、投げたトライデント、釣りの浮き、経験値の瓶、ウィンドチャージ、エヴォーカーの牙などを出力します。釣りの浮きは、投げたプレイヤーが録画にいる場合だけ表示します。
-- 落下中の砂や砂利に正しいブロックを使います。ボート、トロッコ、落下ブロック、TNT、ドロップアイテムの高さのずれと、ボートの向きを補正します。
-- アイテム名の違いを補い、ベッドと旗は色を区別します。雪ブロック、丸石の階段、ネザーレンガは別のアイテムになりません。
-- 銅のゴーレム像のポーズ、音符ブロックの既定値、まだらの森のバイオームに対応しました。
+0.2.4:
 
-0.2.5で変わった点:
+- All 23,960 block states of Bedrock 2225 have a Java state. 6,365 of them used to become air, such as poplar wood, wool and concrete slabs, hanging signs, partly grown beetroot, pitcher plants and torchflowers, and some bamboo and tripwire. Education Edition blocks that Java does not have are replaced with ones that look similar.
+- Item frames and glow item frames are written as entities, with their item and its rotation. Map pictures are not shown.
+- Paintings, boats and rafts (all kinds), tropical fish, thrown tridents, fishing bobbers, experience bottles, wind charges, evoker fangs and more are written. A fishing bobber is only shown when the player who cast it is in the recording.
+- Falling sand and gravel use the right block. The height of boats, minecarts, falling blocks, TNT and dropped items, and the direction of boats, are corrected.
+- Differences in item names are covered, and beds and banners keep their colour. Snow blocks, cobblestone stairs and nether bricks no longer become other items.
+- Added copper golem statue poses, default note block states and the Dappled Forest biome.
 
-- 効果音を22種類から約470種類に増やしました。ドア、ボタン、柵のゲートなどは素材ごとの音、音符ブロックは楽器と高さ、モブはそれぞれの声を使います。Javaにない音は出ません。
-- 雨と雷雨、掘っている間のひび割れ、チェスト・エンダーチェスト・シュルカーボックスのふたの開閉、ダメージの赤い点滅と音、死亡の動き、爆発の煙を再現します。
-- ドアは上下の状態をそろえます。以前は開けても上半分が閉じたままになることや、上下で向きが違うことがありました。
-- コンブ、洞窟のツタ、しだれツタ、ねじれツタは、途中の部分と先端を描き分けます。
-- 雪の下の草ブロック、ポドゾル、菌糸の側面が白くなります。
+0.2.5:
 
-0.3.0で変わった点:
+- About 470 sound effects instead of 22. Doors, buttons, fence gates and the like sound like their material, note blocks use their instrument and pitch, and mobs have their own voices. Sounds that Java does not have are not played.
+- Rain and thunderstorms, cracks while digging, the lids of chests, ender chests and shulker boxes, the red flash and sound of damage, deaths and explosion smoke are reproduced.
+- The two halves of a door agree. Before, the upper half could stay closed after the door opened, or face another way.
+- Kelp, cave vines, weeping vines and twisting vines are drawn with separate stems and tips.
+- The sides of grass blocks, podzol and mycelium under snow are white.
 
-- プロキシ経由でサーバーを移った録画を、接続ごとのリプレイに分けます。切り替え中に遅れて届いたパケットも元の接続に入れます。一部の接続だけ失敗した場合は、できたものを残します。ゲームが始まる前に切れた接続は含めません。
-- 依頼で `chunks/<カメラ名>/` の録画も変換できます。
-- 依頼で作るリプレイの名前を、録画名と依頼IDから録画の題名に変えました。書き終わるまでは隠しファイルの名前を使います。
-- 録画が最後まで保存されていない時は、失敗と区別して `incomplete` と答えます。
+0.3.0:
 
-## 対応表の出典と再生成
+- Proxy recordings in which the player changed servers are split into one replay per connection. Packets that arrive late during the change go to the connection they came from. If only some connections fail, the others are kept. Connections that ended before the game started are left out.
+- Recordings in `chunks/<camera>/` can be converted by request.
+- Requested replays are named after the recording's title instead of the recording's file name and request ID. Until a file is complete it has a hidden name.
+- A recording that was not saved to its end is answered with `incomplete` instead of as a failure.
 
-- [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data/tree/0472b895985a7be903a86dfd8ce814c1edb8d8d2) のBedrock 1.26.60用 blockStates.json と1.26.30用 blocksB2J.json を使用しました。後者は1.26.60の dataPaths.json が参照する版です。ライセンス表示は [NOTICE](NOTICE) にあります。
-- [Beousの既存Java版ブロック状態表](https://github.com/liNoyn/Beous/blob/d4fe9782586bde0b9fabae1bbe4c536a89ce352c/converter/tools/data/java_blockstates_26_3.tsv.gz) と照合し、名前や状態の差を補正して対応表を作ります。入力3ファイルのSHA-256をスクリプトで検査します。
-- Python 3.11以降で `python tools/mappings.py blockStates.json blocksB2J.json java_blockstates_26_3.tsv.gz` を実行すると data/blocks.bin、data/fluid.bin、data/variants.txt、data/redstone.bin、data/frames.txt、data/item_names.txt が再生成されます。上の表に足りない状態やアイテム名の規則は tools/repairs.py にあります。
-- エンティティとアイテムのIDは26.3のレジストリから取得します。上記のクラスパスで `java -cp $cp tools/DumpEntities.java data/entities.txt data/items.txt` を実行してください。
-- 同じクラスパスで `java -cp $cp tools/DumpSounds.java data` を実行するとブロックごとの光源・遮光データ、効果音とサウンドID表、開閉するブロックの表 data/moving.txt を更新できます。Bedrockの効果音との対応 data/sound_events.txt は `python tools/sound_events.py` で作ります。
-- 同じクラスパスで `java -cp $cp tools/DumpBlockEntities.java data` を実行すると、ブロックエンティティの種別の表 data/block_entities.bin を更新できます。
+## Where the tables come from, and how to regenerate them
 
-- バイオームIDは [BedrockData の biome_id_map.json](https://github.com/pmmp/BedrockData/blob/bdb44a48fb6beffb6e9f6864f06d2232eb62b6a3/biome_id_map.json) と、上記のクラスパスで `java -cp $cp tools/CheckPackets.java --biomes` が出力するJava版レジストリを照合しています。絵画の一覧 data/paintings.txt は同じツールの `--paintings data/paintings.txt` で出力します。
+- blockStates.json for Bedrock 1.26.60 and blocksB2J.json for 1.26.30 from [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data/tree/0472b895985a7be903a86dfd8ce814c1edb8d8d2). The latter is the version that dataPaths.json refers to for 1.26.60. The licence is in [NOTICE](NOTICE).
+- They are checked against [Beous's earlier table of Java block states](https://github.com/liNoyn/Beous/blob/d4fe9782586bde0b9fabae1bbe4c536a89ce352c/converter/tools/data/java_blockstates_26_3.tsv.gz), and differences in names and states are corrected. The script checks the SHA-256 of the 3 input files.
+- With Python 3.11 or later, `python tools/mappings.py blockStates.json blocksB2J.json java_blockstates_26_3.tsv.gz` regenerates data/blocks.bin, data/fluid.bin, data/variants.txt, data/redstone.bin, data/frames.txt and data/item_names.txt. States missing from the tables above and the rules for item names are in tools/repairs.py.
+- Entity and item IDs come from the 26.3 registries. With the class path above, run `java -cp $cp tools/DumpEntities.java data/entities.txt data/items.txt`.
+- With the same class path, `java -cp $cp tools/DumpSounds.java data` updates the light data of each block, the tables of sound effects and sound IDs, and the table of blocks that open and close, data/moving.txt. data/sound_events.txt, which maps the Bedrock sounds, is made with `python tools/sound_events.py`.
+- With the same class path, `java -cp $cp tools/DumpBlockEntities.java data` updates the table of block entity types, data/block_entities.bin.
+- Biome IDs are matched between [biome_id_map.json from BedrockData](https://github.com/pmmp/BedrockData/blob/bdb44a48fb6beffb6e9f6864f06d2232eb62b6a3/biome_id_map.json) and the Java registry printed by `java -cp $cp tools/CheckPackets.java --biomes` with the class path above. The list of paintings, data/paintings.txt, is written by the same tool with `--paintings data/paintings.txt`.

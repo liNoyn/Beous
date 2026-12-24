@@ -198,7 +198,7 @@ fn update(
     w: &mut impl Write,
     c: &mut Cursor,
     (bulk, layer): (bool, u32),
-) -> Result<bool> {
+) -> Result<Option<(u32, [i32; 3])>> {
     let (x, y, z) = (c.sv()?, c.sv()?, c.sv()?);
     let id = c.uv()? as i32;
     c.uv()?;
@@ -210,10 +210,10 @@ fn update(
         c.uv()?
     };
     if layer > 1 {
-        return Ok(false);
+        return Ok(None);
     }
     let Some(pair) = mapping::lookup(id) else {
-        return Ok(false);
+        return Ok(None);
     };
     if !(-4..20).contains(&(y >> 4)) {
         return Err(invalid("block update outside world height"));
@@ -257,7 +257,7 @@ fn update(
             send_block(w, p, state)?;
         }
     }
-    Ok(true)
+    Ok(Some((layer, [x, y, z])))
 }
 fn advance(w: &mut impl Write, effects: &mut Effects, tick: &mut u32, target: u32) -> Result<()> {
     while *tick < target {
@@ -674,7 +674,16 @@ fn timeline(
                             &mut c,
                             (bulk, layer),
                         )?;
-                        if applied { updates += 1 } else { skipped += 1 }
+                        match applied {
+                            Some((layer, p)) => {
+                                updates += 1;
+                                // A crack goes with the block it was on.
+                                if started && layer == 0 {
+                                    segments.effects.uncrack(w, p)?
+                                }
+                            }
+                            None => skipped += 1,
+                        }
                     }
                 }
                 c.finish()?

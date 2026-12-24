@@ -26,6 +26,8 @@ struct Crack {
     done: u32, // 65535 is broken.
     speed: u32,
     stage: Option<u8>,
+    // Ticks since it was done: the block breaks then, unless the stop was never heard.
+    idle: u8,
 }
 impl Crack {
     fn send(&self, w: &mut impl Write, [x, y, z]: Pos, stage: u8) -> Result<()> {
@@ -77,6 +79,13 @@ impl Effects {
         game_event(w, RAIN, f32::from(rain) / 100.)?;
         game_event(w, THUNDER, f32::from(thunder) / 100.)
     }
+    /// The block is no longer being dug: it broke, changed, or the digging stopped.
+    pub fn uncrack(&mut self, w: &mut impl Write, at: Pos) -> Result<()> {
+        match self.cracks.remove(&at) {
+            Some(crack) if crack.stage.is_some() => crack.send(w, at, 255),
+            _ => Ok(()),
+        }
+    }
     /// Another dimension.
     pub fn leave(&mut self) {
         self.cracks.clear()
@@ -88,13 +97,24 @@ impl Effects {
                 game_event(w, kind, f32::from(*now) / 100.)?;
             }
         }
+        let mut gone = Vec::new();
         for (&p, crack) in &mut self.cracks {
+            if crack.done == 65535 {
+                crack.idle += 1;
+                if crack.idle > 20 {
+                    gone.push(p);
+                }
+                continue;
+            }
             crack.done = (crack.done + crack.speed).min(65535);
             let stage = (crack.done * 10 / 65536) as u8;
             if crack.stage != Some(stage) {
                 crack.stage = Some(stage);
                 crack.send(w, p, stage)?
             }
+        }
+        for p in gone {
+            self.uncrack(w, p)?
         }
         Ok(())
     }
@@ -111,6 +131,8 @@ impl Effects {
         let at @ [x, y, z] = block_pos(xyz);
         let data = c.sv()?;
         let data = match event {
+            // Bedrock starts with no speed after a stop: nothing is dug then.
+            3600 | 3602 if data <= 0 => return self.uncrack(w, at),
             3600 | 3602 => {
                 let next = &mut self.next;
                 let crack = self.cracks.entry(at).or_insert_with(|| {
@@ -120,21 +142,19 @@ impl Effects {
                         done: 0,
                         speed: 0,
                         stage: None,
+                        idle: 0,
                     }
                 });
                 crack.speed = data.clamp(0, 65535) as u32;
                 if event == 3600 {
-                    crack.done = 0
+                    crack.done = 0;
+                    crack.idle = 0
                 }
                 return Ok(());
             }
-            3601 => {
-                return match self.cracks.remove(&at) {
-                    Some(crack) if crack.stage.is_some() => crack.send(w, at, 255),
-                    _ => Ok(()),
-                };
-            }
+            3601 => return self.uncrack(w, at),
             2001 => {
+                self.uncrack(w, at)?;
                 let Some((state, _)) = mapping::lookup(data) else {
                     return Ok(());
                 };
